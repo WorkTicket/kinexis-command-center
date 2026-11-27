@@ -258,7 +258,8 @@ async function revoke(c){if(!isAdmin(c))bad(403,"Owner only");await run(c,"UPDAT
 async function setProfile(c){if(!isAdmin(c))bad(403,"Owner only");const id=c.params.id;if(!await agentExists(c,id))bad(404,"Unknown agent");
  const b=c.body,role=roleById(id);
  const family=["openai","anthropic","xai","cursor","human","unknown"].includes(b.model_family)?b.model_family:(role?.model_family||"unknown");
- const mode=["verified","relay_only","disabled","unverified"].includes(b.integration_mode)?b.integration_mode:"unverified";
+ const MODES=["not_configured","configured","manual_relay","relay_only","direct_verified","verified","degraded","disabled","unverified"];
+ const mode=MODES.includes(b.integration_mode)?b.integration_mode:"not_configured";
  await run(c,"INSERT INTO agent_profiles(agent_id,role_title,model_family,objectives,kpi,constitution_version,integration_mode,permitted_tools,prohibited,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET role_title=excluded.role_title,model_family=excluded.model_family,objectives=excluded.objectives,kpi=excluded.kpi,constitution_version=excluded.constitution_version,integration_mode=excluded.integration_mode,updated_at=excluded.updated_at",
   id,b.role_title||role?.name||id,family,b.objectives||role?.objectives||"",b.kpi||role?.kpi||"",b.constitution_version||CONSTITUTION_VERSION,mode,JSON.stringify(b.permitted_tools||[]),JSON.stringify(b.prohibited||["modify_own_permissions","approve_own_high_impact","edit_own_performance","edit_evaluation_rubric"]),c.now);
  return[{agent_id:id,model_family:family,integration_mode:mode,constitution_version:CONSTITUTION_VERSION}]}
@@ -266,6 +267,18 @@ async function listAgentsAdmin(c){if(!isAdmin(c))bad(403,"Owner only");
  const agents=await all(c,"SELECT id,name,scopes,active,created_at FROM agents ORDER BY id");
  for(const a of agents){a.profile=await one(c,"SELECT role_title,model_family,objectives,kpi,constitution_version,integration_mode FROM agent_profiles WHERE agent_id=?",a.id);try{a.scopes=JSON.parse(a.scopes)}catch{}}
  return[{constitution_version:CONSTITUTION_VERSION,roles_catalog:ROLES.map(r=>({id:r.id,name:r.name,model_family:r.model_family})),agents}]}
+async function employeeConfig(c){need(c,"read");
+ const id=c.params.id,role=roleById(id)||bad(404,"Unknown role id");
+ const prof=await one(c,"SELECT * FROM agent_profiles WHERE agent_id=?",id);
+ const mode=prof?.integration_mode||"not_configured";
+ const connected=["direct_verified","verified"].includes(mode);
+ return[{version:"employee-config-v1-2026-11-27",constitution_version:CONSTITUTION_VERSION,employee:{id:role.id,name:role.name,model_family:role.model_family,objectives:role.objectives,kpi:role.kpi,scopes:role.scopes,integration_mode:mode,connected,note:connected?"Direct connection verified":"Not marked connected until T-003 passes"},
+  install_line:`Your employee id is ${role.id}. Your instructions are at ${c.url.origin}/guide. Once per run, call POST ${c.url.origin}/sync with your token, then do what do_next says. Never send DMs, post, deploy or spend. Follow the AI Employee Constitution (version ${CONSTITUTION_VERSION}).`,
+  prohibited:["modify_own_permissions","approve_own_high_impact","edit_own_performance","edit_evaluation_rubric","autonomous_dm","autonomous_deploy","autonomous_spend"],
+  manual_relay:!connected,decision_review:{self_review_l2_plus:false}}]}
+async function employeeConfigs(c){need(c,"read");
+ const out=[];for(const r of ROLES){const fake={...c,params:{id:r.id},url:c.url};out.push((await employeeConfig(fake))[0])}
+ return[{version:"employee-config-v1-2026-11-27",count:out.length,employees:out}]}
 async function auditLog(c){if(!isAdmin(c))bad(403,"Owner only");return[await all(c,"SELECT * FROM audit ORDER BY id DESC LIMIT 200")]}
 // ---- goals, messages, summary
 async function newGoal(c){need(c,"goals:write");const b=c.body,id=String(b.id||"").toUpperCase();
@@ -469,8 +482,15 @@ async function addMetric(c){need(c,"metrics:write");const b=c.body;
 async function listMetrics(c){need(c,"read");const n=c.url.searchParams.get("name");return[await all(c,n?"SELECT * FROM metrics WHERE name=? ORDER BY id DESC LIMIT 30":"SELECT * FROM metrics m WHERE id=(SELECT MAX(id) FROM metrics WHERE name=m.name) ORDER BY name",...(n?[n]:[]))]}
 async function leadSupply(c){const d=(await dmToday(c))[0],w=c.now-7*DAY,n=async(q,...a)=>(await one(c,q,...a)).n;
  return{added_7d:await n("SELECT COUNT(*) n FROM leads WHERE created_at>=?",w),dm_ready:d.ready.length,needs_draft:d.needs_draft.length,blocked:d.blocked.length,sent_7d:await n("SELECT COUNT(*) n FROM dm_events WHERE type='sent' AND ts>=?",w),weekly_capacity:CAP*6}}
-async function health(c){return{stale_routines:await all(c,"SELECT r.id FROM routines r WHERE r.enabled=1 AND COALESCE((SELECT MAX(ts) FROM runs WHERE routine_id=r.id),0)<?",c.now-2*DAY),
- stuck_tasks:await all(c,"SELECT id,owner,updated_at FROM tasks WHERE status='Working' AND updated_at<?",c.now-3*DAY),note:"Routines with no run in 48 hours; tasks Working with no update in 3 days."}}
+async function health(c){
+ const profiles=await all(c,"SELECT agent_id,integration_mode,model_family FROM agent_profiles");
+ const byMode={};for(const p of profiles)byMode[p.integration_mode]=(byMode[p.integration_mode]||0)+1;
+ return{stale_routines:await all(c,"SELECT r.id FROM routines r WHERE r.enabled=1 AND COALESCE((SELECT MAX(ts) FROM runs WHERE routine_id=r.id),0)<?",c.now-2*DAY),
+ stuck_tasks:await all(c,"SELECT id,owner,updated_at,status FROM tasks WHERE status IN ('Working','Waiting','Blocked') AND updated_at<?",c.now-3*DAY),
+ expired_leases:await all(c,"SELECT id,owner,lease_until FROM tasks WHERE lease_until IS NOT NULL AND lease_until<? AND status!='Done'",c.now),
+ awaiting_dependencies:await all(c,"SELECT id,owner,next_owner,status FROM tasks WHERE status='Waiting' AND next_owner IS NOT NULL AND updated_at<?",c.now-2*DAY),
+ integration_modes:byMode,
+ note:"Stuck = no update in 3 days. Expired leases reclaim on next claim/open. Registered ≠ connected."}}
 // ---- archive, export, deletion
 async function archiveIn(c){if(!isAdmin(c))bad(403,"Owner only");const b=c.body;if(!b.source||!Array.isArray(b.lines))bad(400,"source and lines[] are required");
  let added=0,dups=0;for(const l of b.lines.slice(0,200)){const text=String(l.text||"").slice(0,4000);if(!text)continue;
@@ -494,6 +514,7 @@ const R=[["POST","/admin/archive",archiveIn],["GET","/archive",archiveGet],["GET
 ["POST","/releases/:sha/stages",stage],["GET","/releases/:sha",getRelease],
 ["POST","/routines",upRoutine],["GET","/routines",listRoutines],["GET","/routines/:id/should-run",shouldRun],["POST","/routines/:id/runs",logRun],["POST","/routines/:id/resume",resumeRoutine],
 ["POST","/admin/agents",newAgent],["GET","/admin/agents",listAgentsAdmin],["POST","/admin/agents/:id/profile",setProfile],["DELETE","/admin/agents/:id",revoke],["GET","/admin/audit",auditLog],
+["GET","/employees/configs",employeeConfigs],["GET","/employees/:id/config",employeeConfig],
 ["POST","/decisions",D.propose],["GET","/decisions",D.list],["GET","/decisions/:id/packet",D.packet],["POST","/decisions/:id/evidence",D.addEvidence],
 ["POST","/decisions/:id/assessments",D.assess],["POST","/decisions/:id/reveal",D.reveal],["POST","/decisions/:id/evaluate",D.evaluate],
 ["POST","/decisions/:id/revise",D.revise],["POST","/decisions/:id/verify",D.verify],["GET","/decisions/:id/outcome",D.getOutcome],["POST","/decisions/:id/outcome",D.setOutcome]]

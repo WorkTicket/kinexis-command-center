@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:evals
+      - run: npm run test:workflows
+      - name: Secrets scan (tracked non-test files)
+        run: |
+          # Intentionally exclude test/ — tests assert rejection of secret-like strings.
+          if grep -RInE --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=test --exclude=package-lock.json \
+            'kx_[a-f0-9]{64}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{30,}' . ; then
+            echo "Possible secret pattern found in tracked files"
+            exit 1
+          fi
+          echo "No high-risk secret patterns found"

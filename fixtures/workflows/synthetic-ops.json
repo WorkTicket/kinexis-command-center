@@ -1,0 +1,74 @@
+{
+  "version": "synthetic-workflows-v1",
+  "label": "SYNTHETIC — not production data",
+  "clients": [
+    {"id": "C-A1", "name": "A1 Property Services", "plan": "Lead System", "mrr_reported": 100, "status": "active"},
+    {"id": "C-PP", "name": "Preferred Plumbing Solutions", "plan": "Website", "mrr_reported": 100, "status": "active"}
+  ],
+  "leads": [
+    {"id": "L901", "name": "Synthetic Drain Co", "city": "Boise", "state": "ID", "page_url": "https://facebook.com/syntheticdrain", "last_post": "2026-11-20", "score": 85, "status": "QUALIFIED", "flags": {}},
+    {"id": "L902", "name": "Synthetic Lawn Pros", "city": "Omaha", "state": "NE", "page_url": "https://facebook.com/syntheticlawn", "last_post": "2026-11-22", "score": 90, "status": "DM_ELIGIBLE", "flags": {}},
+    {"id": "L903", "name": "Synthetic Studio Phone", "city": "Tulsa", "state": "OK", "phone": "555-0199", "score": 70, "status": "QUALIFIED", "flags": {"phone_only": true}},
+    {"id": "L904", "name": "Howe Plumbing", "city": "Tulsa", "state": "OK", "score": 40, "status": "NEEDS_REVIEW", "flags": {"excluded": true}}
+  ],
+  "workflows": [
+    {
+      "id": "WF-LEAD",
+      "name": "Lead discovery → outreach → reply → close",
+      "priority": 1,
+      "sequence": ["grok", "sales", "qa", "owner"],
+      "steps": ["discover", "qualify", "draft_dm", "owner_sends_dm", "log_outcome", "preview", "won"],
+      "external_actions_require_approval": ["dm_send", "spend", "publish"]
+    },
+    {
+      "id": "WF-SEO",
+      "name": "SEO analyze → recommend → review → measure",
+      "priority": 2,
+      "sequence": ["seo", "copywriter", "coding", "qa", "owner"],
+      "steps": ["import_gsc_snapshot", "propose_improvements", "L2_decision", "implement", "experiment_28d"],
+      "external_actions_require_approval": ["deploy"]
+    },
+    {
+      "id": "WF-DECISION",
+      "name": "Strategic decision consensus",
+      "priority": 3,
+      "sequence": ["proposer", "independent_reviewers", "verify", "owner"],
+      "steps": ["propose", "blind_assess", "evaluate", "revise_or_accept", "owner_if_L4", "outcome"],
+      "external_actions_require_approval": ["spend", "deploy", "pricing", "policy"]
+    },
+    {
+      "id": "WF-SOCIAL",
+      "name": "Social content production",
+      "sequence": ["social", "copywriter", "graphics", "qa", "owner"],
+      "external_actions_require_approval": ["publish"]
+    },
+    {
+      "id": "WF-SITE",
+      "name": "Website project",
+      "sequence": ["sales", "onboarding", "design", "coding", "qa"],
+      "external_actions_require_approval": ["deploy"]
+    },
+    {
+      "id": "WF-SUPPORT",
+      "name": "Customer support",
+      "sequence": ["support", "coding", "qa"],
+      "clients": ["C-A1", "C-PP"]
+    },
+    {
+      "id": "WF-REPORT",
+      "name": "Client reporting",
+      "sequence": ["reporting", "seo", "qa", "owner"]
+    },
+    {
+      "id": "WF-ONBOARD",
+      "name": "Client onboarding",
+      "sequence": ["onboarding", "design", "coding", "qa"]
+    }
+  ],
+  "gsc_snapshot": {
+    "label": "synthetic_or_historical",
+    "clicks_28d": 1,
+    "impressions_7d_avg": 43.86,
+    "stale": true
+  }
+}

@@ -6,7 +6,9 @@
   "scripts": {
   "test": "node --no-warnings test/run.mjs",
   "test:evals": "node --no-warnings test/evals.mjs",
-  "test:all": "npm test && npm run test:evals",
+  "test:workflows": "node --no-warnings test/workflows.mjs",
+  "test:all": "npm test && npm run test:evals && npm run test:workflows",
+  "gen:employees": "node scripts/generate-employee-configs.mjs",
   "db:local": "wrangler d1 execute kinexis-ops --local --file=schema.sql",
   "db:remote": "wrangler d1 execute kinexis-ops --remote --file=schema.sql",
   "make-owner": "node scripts/make-owner.mjs",

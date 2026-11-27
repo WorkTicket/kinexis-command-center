@@ -357,7 +357,7 @@ await t("server assigns risk floors: spend is L4 and cannot be proposed as L1",a
  const r=await call(seo,"POST","/decisions",{question:"Buy ads?",proposal:"Spend $1000 on ads without tracking",kind:"spend",risk_level:"L1",evidence:[{source:"none",quality:"unavailable"}]});
  eq(r.s,201);eq(r.b.risk_level,"L4","floor raised")});
 await t("blind review: peer assessments hidden while collecting; duplicate vote rejected",async()=>{
- const r=await call(seo,"POST","/decisions",{id:"D-BLIND-1",question:"Improve plumbing page?",proposal:"Rewrite H1 with commercial intent",kind:"seo_recommendation",
+ const r=await call(OWNER,"POST","/decisions",{id:"D-BLIND-1",question:"Improve plumbing page?",proposal:"Rewrite H1 with commercial intent",kind:"seo_recommendation",
   evidence:[{source:"GSC 28d snapshot",quality:"high",verified:true}]});
  eq(r.s,201);eq(r.b.risk_level,"L2");
  eq((await assess(seo,"D-BLIND-1","support")).s,201);
@@ -366,9 +366,12 @@ await t("blind review: peer assessments hidden while collecting; duplicate vote 
  eq(pkt.assessments.length,0,"grok cannot see seo assessment while collecting");
  eq((await assess(grok,"D-BLIND-1","support",{see_others:true})).s,403,"cannot peek");
  eq((await assess(grok,"D-BLIND-1","support")).s,201);
- const mine=(await call(seo,"GET","/decisions/D-BLIND-1/packet")).b.assessments;eq(mine.length,1);eq(mine[0].agent,"seo")});
+ const own=(await call(OWNER,"GET","/decisions/D-BLIND-1/packet")).b.assessments;
+ eq(own.every(a=>a.submitted&&!a.stance),true,"owner sees submission markers only while blind");
+ const evLeak=own.length?true:(await call(OWNER,"GET","/decisions/D-BLIND-1/packet")).b.events.every(e=>e.kind!=="assessment"||e.detail.includes("blind"));
+ eq(evLeak,true,"events must not leak stance while collecting")});
 await t("L2 requires two cross-family supports; same-family alone is blocked",async()=>{
- const r=await call(seo,"POST","/decisions",{id:"D-FAM-1",question:"Test family",proposal:"Do X",kind:"seo_recommendation",evidence:[{source:"export",quality:"high"}]});
+ const r=await call(OWNER,"POST","/decisions",{id:"D-FAM-1",question:"Test family",proposal:"Do X",kind:"seo_recommendation",evidence:[{source:"export",quality:"high"}]});
  eq(r.s,201);
  await call(OWNER,"POST","/admin/agents/coding/profile",{model_family:"openai",role_title:"Coding",integration_mode:"verified"});
  await call(OWNER,"POST","/admin/agents/seo/profile",{model_family:"openai",role_title:"SEO",integration_mode:"verified"});
@@ -376,22 +379,23 @@ await t("L2 requires two cross-family supports; same-family alone is blocked",as
  const ev=await call(seo,"POST","/decisions/D-FAM-1/evaluate",{policy_ok:true});
  eq(ev.b.status,"blocked");eq(/family/i.test(ev.b.reason),true)});
 await t("L2 accepts two independent families; policy failure still blocks",async()=>{
- const r=await call(seo,"POST","/decisions",{id:"D-OK-1",question:"Page tweak?",proposal:"Clarify service area",kind:"seo_recommendation",evidence:[{source:"GSC",quality:"high"}]});
+ const r=await call(OWNER,"POST","/decisions",{id:"D-OK-1",question:"Page tweak?",proposal:"Clarify service area",kind:"seo_recommendation",evidence:[{source:"GSC",quality:"high"}]});
  await assess(seo,"D-OK-1","support");await assess(grok,"D-OK-1","support");
  eq((await call(seo,"POST","/decisions/D-OK-1/evaluate",{policy_ok:false})).b.status,"blocked");
  const ok=await call(seo,"POST","/decisions/D-OK-1/evaluate",{policy_ok:true});eq(ok.b.status,"accepted")});
 await t("L4 needs three supports, owner approval and security/technical gates",async()=>{
- const r=await call(claude,"POST","/decisions",{id:"D-L4-1",question:"Change pricing?",proposal:"Raise Website to $147",kind:"pricing",
+ const r=await call(OWNER,"POST","/decisions",{id:"D-L4-1",question:"Change pricing?",proposal:"Raise Website to $147",kind:"pricing",
   evidence:[{source:"billing review",quality:"medium"}]});
  eq(r.b.risk_level,"L4");
  await assess(seo,"D-L4-1","support");await assess(grok,"D-L4-1","support");await assess(claude,"D-L4-1","support");
+ eq((await call(seo,"POST","/decisions/D-L4-1/evaluate",{policy_ok:true})).s,403,"agents cannot self-attest L3+/policy evaluate");
  const ev=await call(OWNER,"POST","/decisions/D-L4-1/evaluate",{policy_ok:true});
  eq(ev.b.status,"needs_owner_approval");eq(!!ev.b.approval_id,true);
  eq((await call(OWNER,"POST","/decisions/D-L4-1/verify",{policy_ok:true,security_ok:true,technical_ok:true})).s,422,"approval first");
  eq((await call(OWNER,"POST",`/approvals/${ev.b.approval_id}/decide`,{decision:"approved"})).s,200);
  eq((await call(OWNER,"POST","/decisions/D-L4-1/verify",{policy_ok:true,security_ok:true,technical_ok:true})).b.status,"accepted")});
 await t("material revision invalidates prior round and caps at two revisions",async()=>{
- const r=await call(seo,"POST","/decisions",{id:"D-REV-1",question:"Ads?",proposal:"$500 ads",kind:"marketing",evidence:[{source:"campaign brief",quality:"medium"}]});
+ const r=await call(OWNER,"POST","/decisions",{id:"D-REV-1",question:"Ads?",proposal:"$500 ads",kind:"marketing",evidence:[{source:"campaign brief",quality:"medium"}]});
  await assess(seo,"D-REV-1","oppose",{material_objection:true,objections:"No conversion tracking"});
  await assess(grok,"D-REV-1","support");
  const ev=await call(seo,"POST","/decisions/D-REV-1/evaluate",{policy_ok:true});
@@ -403,11 +407,11 @@ await t("material revision invalidates prior round and caps at two revisions",as
  await call(seo,"POST","/decisions/D-REV-1/revise",{proposal:"round 2"});
  eq((await call(seo,"POST","/decisions/D-REV-1/revise",{proposal:"round 3"})).s,409,"max "+MAX_REVISION)});
 await t("missing evidence blocks L2+; fabricated unverified provenance cannot fake independence",async()=>{
- const r=await call(seo,"POST","/decisions",{id:"D-EV-1",question:"Migrate domain?",proposal:"Abandon domain",kind:"major_marketing"});
- eq((await call(seo,"POST","/decisions/D-EV-1/evaluate",{policy_ok:true})).b.status,"blocked");
+ const r=await call(OWNER,"POST","/decisions",{id:"D-EV-1",question:"Migrate domain?",proposal:"Abandon domain",kind:"major_marketing"});
+ eq((await call(OWNER,"POST","/decisions/D-EV-1/evaluate",{policy_ok:true})).b.status,"blocked");
  await call(seo,"POST","/decisions/D-EV-1/evidence",{source:"indexing export",quality:"high",verified:true});
  await assess(seo,"D-EV-1","support");await assess(grok,"D-EV-1","support",{provenance:"unverified"});
- const ev=await call(seo,"POST","/decisions/D-EV-1/evaluate",{policy_ok:true});
+ const ev=await call(OWNER,"POST","/decisions/D-EV-1/evaluate",{policy_ok:true});
  eq(["collecting","blocked"].includes(ev.b.status),true)});
 await t("agent profiles and constitution version are registered; 17 role catalog present",async()=>{
  eq(ROLES.length,17);eq(CONSTITUTION_VERSION.length>0,true);
@@ -419,5 +423,15 @@ await t("evaluateConsensus pure rules: L3 needs evidence and no material objecti
  const assessments=[{revealed:1,stance:"support",model_family:"openai"},{revealed:1,stance:"support",model_family:"xai"},{revealed:1,stance:"oppose",model_family:"anthropic",material_objection:1}];
  eq(evaluateConsensus({...base,assessments,materialObjections:1}).status,"revise");
  assessments[2].material_objection=0;eq(evaluateConsensus({...base,assessments,materialObjections:0}).status,"accepted")});
+await t("adversarial: proposer cannot self-review L2+; cannot spoof model_family",async()=>{
+ const r=await call(seo,"POST","/decisions",{id:"D-SELF-1",question:"Self review?",proposal:"I am right",kind:"seo_recommendation",evidence:[{source:"x",quality:"high"}]});
+ eq(r.s,201);eq((await assess(seo,"D-SELF-1","support")).s,403,"self-review banned");
+ eq((await assess(grok,"D-SELF-1","support",{model_family:"anthropic"})).s,403,"family spoof banned");
+ eq((await assess(grok,"D-SELF-1","support")).s,201)});
+await t("adversarial: concurrent duplicate assessments — only one succeeds",async()=>{
+ await call(OWNER,"POST","/decisions",{id:"D-RACE-1",question:"Race?",proposal:"X",kind:"research",evidence:[{source:"a",quality:"medium"}]});
+ const body={stance:"support",rationale:"Concurrent independent rationale with enough length."};
+ const[a,b]=await Promise.all([call(seo,"POST","/decisions/D-RACE-1/assessments",body),call(seo,"POST","/decisions/D-RACE-1/assessments",body)]);
+ const codes=[a.s,b.s].sort();eq(codes[0],201);eq(codes[1],409)});
 
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

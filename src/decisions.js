@@ -123,17 +123,20 @@ export function createDecisionHandlers(ctx){
     need(c,"read");
     const d=await getDec(c,c.params.id);
     const evidence=await all(c,"SELECT id,source,url,verified,quality,by,ts FROM decision_evidence WHERE decision_id=? AND decision_version=? ORDER BY id",d.id,d.version);
-    const events=await all(c,"SELECT kind,detail,by,ts FROM decision_events WHERE decision_id=? ORDER BY id DESC LIMIT 40",d.id);
+    let events=await all(c,"SELECT kind,detail,by,ts FROM decision_events WHERE decision_id=? ORDER BY id DESC LIMIT 40",d.id);
     let assessments;
     const mine=await all(c,"SELECT id,agent,model_family,stance,rationale,evidence,alternatives,objections,material_objection,confidence,revealed,provenance,relayed_by,ts FROM decision_assessments WHERE decision_id=? AND decision_version=? ORDER BY id",d.id,d.version);
-    const revealed=d.status!=="collecting"||isAdmin(c)||["revealed","accepted","revise","escalated","blocked","implemented","needs_owner_approval"].includes(d.status);
-    if(revealed||isAdmin(c))assessments=mine;
-    else assessments=mine.filter(a=>a.agent===c.a.id).map(a=>({...a,note:"Blind review: other assessments hidden until reveal"}));
-    // Hide peer content while collecting
-    if(d.status==="collecting"&&!isAdmin(c)){
+    const collecting=d.status==="collecting";
+    // Hide peer assessments and stance-bearing events while collecting (including owner — use evaluate/reveal to open)
+    if(collecting&&!isAdmin(c)){
       assessments=mine.filter(a=>a.agent===c.a.id);
-    }
-    return[{decision:d,evidence,assessments,events,weights:WEIGHTS_V1,rules:{max_revision:MAX_REVISION,blind_while_collecting:true}}];
+      events=events.map(e=>e.kind==="assessment"?{...e,detail:"[blind until reveal]"}:e);
+    }else if(collecting&&isAdmin(c)){
+      // Owner may see that assessments exist but not their content until reveal (prevents coaching reviewers)
+      assessments=mine.map(a=>({agent:a.agent,submitted:true,ts:a.ts,note:"Blind: content hidden until reveal/evaluate"}));
+      events=events.map(e=>e.kind==="assessment"?{...e,detail:"[blind until reveal]"}:e);
+    }else assessments=mine;
+    return[{decision:d,evidence,assessments,events,weights:WEIGHTS_V1,rules:{max_revision:MAX_REVISION,blind_while_collecting:true,self_review_forbidden_at:"L2+"}}];
   }
 
   async function addEvidence(c){
@@ -151,24 +154,34 @@ export function createDecisionHandlers(ctx){
     need(c,"tasks:write");
     const d=await getDec(c,c.params.id);
     if(!["collecting","revise"].includes(d.status))bad(409,"Assessments closed for status "+d.status);
+    // Proposer cannot self-review consequential decisions (L2+)
+    if(riskIndex(d.risk_level)>=2&&d.proposed_by===c.a.id&&!isAdmin(c))
+      bad(403,"Proposer cannot assess their own L2+ decision. Independent review required.");
     const b=c.body;
     if(!STANCES.includes(b.stance))bad(400,"stance must be "+STANCES.join(", "));
     if(!b.rationale||String(b.rationale).trim().length<20)bad(400,"rationale must explain the judgment (20+ chars)");
     const prof=await profile(c,c.a.id);
-    const family=b.model_family&&FAMILIES.includes(b.model_family)?b.model_family:prof.model_family||"unknown";
+    // Model family comes only from owner-managed profile — agents cannot spoof independence
+    if(b.model_family&&b.model_family!==prof.model_family&&!isAdmin(c))
+      bad(403,"Cannot override model_family on assessment. Ask the owner to update your agent profile.");
+    const family=prof.model_family||"unknown";
     const dup=await one(c,"SELECT id FROM decision_assessments WHERE decision_id=? AND decision_version=? AND agent=?",d.id,d.version,c.a.id);
     if(dup)bad(409,"Duplicate assessment: you already submitted for this version");
-    // Blind: refuse if caller asks to peek
     if(b.see_others)bad(403,"Blind review: cannot view other assessments before submitting");
-    const provenance=b.relayed_by?"relay":(b.provenance||"direct");
+    let provenance=b.relayed_by?"relay":(b.provenance||"direct");
+    if(provenance==="unverified"&&b.stance==="support")provenance="unverified";
     if(provenance==="relay"&&!b.relayed_by)bad(400,"relayed_by required for relay provenance");
-    await run(c,"INSERT INTO decision_assessments(decision_id,decision_version,agent,model_family,stance,rationale,evidence,alternatives,objections,material_objection,confidence,evidence_quality,expected_impact,strategic_alignment,risk_compliance,cost_efficiency,feasibility,revealed,provenance,relayed_by,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      d.id,d.version,c.a.id,family,b.stance,b.rationale,b.evidence||"",b.alternatives||"",b.objections||"",b.material_objection?1:0,b.confidence||"",
-      b.evidence_quality??null,b.expected_impact??null,b.strategic_alignment??null,b.risk_compliance??null,b.cost_efficiency??null,b.feasibility??null,
-      0,provenance,b.relayed_by||null,c.now);
-    await event(c,d.id,"assessment",`${c.a.id}:${b.stance}`);
+    // Only owner may claim direct provenance for another agent via relay import path
+    if(b.as_agent)bad(403,"Cannot submit assessments as another agent");
+    try{
+      await run(c,"INSERT INTO decision_assessments(decision_id,decision_version,agent,model_family,stance,rationale,evidence,alternatives,objections,material_objection,confidence,evidence_quality,expected_impact,strategic_alignment,risk_compliance,cost_efficiency,feasibility,revealed,provenance,relayed_by,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        d.id,d.version,c.a.id,family,b.stance,b.rationale,b.evidence||"",b.alternatives||"",b.objections||"",b.material_objection?1:0,b.confidence||"",
+        b.evidence_quality??null,b.expected_impact??null,b.strategic_alignment??null,b.risk_compliance??null,b.cost_efficiency??null,b.feasibility??null,
+        0,provenance,b.relayed_by||null,c.now);
+    }catch(e){if(/UNIQUE|unique|constraint/i.test(String(e.message||e)))bad(409,"Duplicate assessment: you already submitted for this version");throw e}
+    await event(c,d.id,"assessment",c.a.id+" submitted"); // no stance leak while blind
     if(d.status==="revise")await run(c,"UPDATE decisions SET status='collecting',updated_at=? WHERE id=?",c.now,d.id);
-    return[{ok:true,blind:true,note:"Assessment recorded. Peers remain hidden until evaluate/reveal."},201];
+    return[{ok:true,blind:true,model_family:family,note:"Assessment recorded. Peers remain hidden until evaluate/reveal."},201];
   }
 
   async function reveal(c){
@@ -187,7 +200,14 @@ export function createDecisionHandlers(ctx){
     await run(c,"UPDATE decision_assessments SET revealed=1 WHERE decision_id=? AND decision_version=?",d.id,d.version);
     const assessments=await all(c,"SELECT * FROM decision_assessments WHERE decision_id=? AND decision_version=?",d.id,d.version);
     const evidence=await all(c,"SELECT * FROM decision_evidence WHERE decision_id=? AND decision_version=?",d.id,d.version);
-    const policyOk=c.body.policy_ok!==false&&c.body.policy_ok!==0;
+    // Consequential kinds require owner-attested policy_ok; agents cannot self-certify policy
+    const needsOwnerPolicy=["spend","deploy","pricing","policy","security","architecture","rebrand"].includes(d.kind);
+    let policyOk=true;
+    if(needsOwnerPolicy||riskIndex(d.risk_level)>=3){
+      if(!isAdmin(c))bad(403,"Owner must evaluate L3+/policy-sensitive decisions (policy_ok cannot be self-attested by agents)");
+      policyOk=c.body.policy_ok===true;
+    }else if(isAdmin(c))policyOk=c.body.policy_ok!==false&&c.body.policy_ok!==0;
+    else policyOk=c.body.policy_ok!==false; // L0–L2 operational evaluate allowed; still blocked by missing evidence/objections
     // Fabricated/unavailable agents: assessments with provenance unverified do not count as support for independence
     const usable=assessments.map(a=>({...a,revealed:1,stance:(a.provenance==="unverified"&&a.stance==="support")?"abstain":a.stance}));
     const result=evaluateConsensus({

@@ -1,0 +1,125 @@
+{
+  "version": "employee-config-v1-2026-11-27",
+  "constitution_version": "2026-11-27",
+  "employees": [
+    {
+      "id": "seo",
+      "name": "SEO Agent",
+      "model_family": "openai",
+      "file": "seo.json",
+      "md": "seo.md"
+    },
+    {
+      "id": "coding",
+      "name": "Coding Agent",
+      "model_family": "openai",
+      "file": "coding.json",
+      "md": "coding.md"
+    },
+    {
+      "id": "design",
+      "name": "Design Agent",
+      "model_family": "openai",
+      "file": "design.json",
+      "md": "design.md"
+    },
+    {
+      "id": "graphics",
+      "name": "Graphic Designer",
+      "model_family": "openai",
+      "file": "graphics.json",
+      "md": "graphics.md"
+    },
+    {
+      "id": "copywriter",
+      "name": "Copy Writer Agent",
+      "model_family": "openai",
+      "file": "copywriter.json",
+      "md": "copywriter.md"
+    },
+    {
+      "id": "onboarding",
+      "name": "Onboarding Agent",
+      "model_family": "openai",
+      "file": "onboarding.json",
+      "md": "onboarding.md"
+    },
+    {
+      "id": "qa",
+      "name": "QA Launch Agent",
+      "model_family": "openai",
+      "file": "qa.json",
+      "md": "qa.md"
+    },
+    {
+      "id": "sales",
+      "name": "Sales & Proposals Agent",
+      "model_family": "openai",
+      "file": "sales.json",
+      "md": "sales.md"
+    },
+    {
+      "id": "reporting",
+      "name": "Client Reporting Agent",
+      "model_family": "openai",
+      "file": "reporting.json",
+      "md": "reporting.md"
+    },
+    {
+      "id": "reputation",
+      "name": "Reputation & Local Presence",
+      "model_family": "openai",
+      "file": "reputation.json",
+      "md": "reputation.md"
+    },
+    {
+      "id": "social",
+      "name": "Content & Social Agent",
+      "model_family": "openai",
+      "file": "social.json",
+      "md": "social.md"
+    },
+    {
+      "id": "niche",
+      "name": "Niche Market Agent",
+      "model_family": "openai",
+      "file": "niche.json",
+      "md": "niche.md"
+    },
+    {
+      "id": "compliance",
+      "name": "Compliance Agent",
+      "model_family": "openai",
+      "file": "compliance.json",
+      "md": "compliance.md"
+    },
+    {
+      "id": "support",
+      "name": "Client Support Agent",
+      "model_family": "openai",
+      "file": "support.json",
+      "md": "support.md"
+    },
+    {
+      "id": "grok",
+      "name": "Grok Operations Coordinator",
+      "model_family": "xai",
+      "file": "grok.json",
+      "md": "grok.md"
+    },
+    {
+      "id": "claude",
+      "name": "Claude Engineering Reviewer",
+      "model_family": "anthropic",
+      "file": "claude.json",
+      "md": "claude.md"
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor Implementation Agent",
+      "model_family": "cursor",
+      "file": "cursor.json",
+      "md": "cursor.md"
+    }
+  ]
+}

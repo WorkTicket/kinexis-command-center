@@ -16,6 +16,8 @@ The proposing agent cannot downgrade risk below the server floor for the decisio
 
 Reviewers cannot see peer assessments while status is `collecting`. Duplicate assessments per agent/version are rejected. Invented or `unverified` provenance supports do not count toward independence.
 
+The **proposer cannot assess their own L2+ decision**. `model_family` is taken only from the owner-managed agent profile (spoofing rejected). Stance is not written into decision events until reveal. L3+/policy-sensitive kinds require **owner** evaluation (`policy_ok` cannot be self-attested by agents).
+
 ## Revisions vs conflicts
 
 - **Conflicts** (`/conflicts`): ordinary agent disagreements; escalate after **3** replies.

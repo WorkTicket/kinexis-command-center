@@ -1,0 +1,57 @@
+# Staging setup (no secrets in chat or git)
+
+Do these steps in your own terminal / Cloudflare dashboard. Never paste API tokens into Cursor chat.
+
+## 1. Create D1 databases
+
+```bash
+npx wrangler d1 create kinexis-ops-staging
+npx wrangler d1 create kinexis-ops
+```
+
+Copy each `database_id` into [`wrangler.jsonc`](../wrangler.jsonc):
+- staging → `env.staging.d1_databases[0].database_id`
+- production → top-level `d1_databases[0].database_id`
+
+## 2. Apply schema
+
+```bash
+npm run db:staging
+# production only after owner approval:
+# npx wrangler d1 execute kinexis-ops --remote --file=schema.sql
+```
+
+## 3. Cloudflare Access
+
+1. Zero Trust → Access → Applications → Add self-hosted app.
+2. Protect the Worker hostname paths `/` and `/app` (UI) and optionally the whole host for owner tokens.
+3. Copy **Team domain** and application **AUD** into `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` in `wrangler.jsonc` vars (staging and production separately).
+4. Empty Access vars = enforcement off (local/dev only).
+
+## 4. Deploy staging (not production)
+
+```bash
+npm run deploy:staging
+npm run make-owner   # follow script; store token in a password manager
+KX_TOKEN=… npm run seed:facts -- https://STAGING-URL
+KX_TOKEN=… npm run seed:roles -- https://STAGING-URL
+npm run backup:staging
+```
+
+## 5. Optional GSC (read-only)
+
+Set Worker secrets (wrangler secret, never commit):
+
+- `GSC_SA_EMAIL`
+- `GSC_SA_KEY` (JSON private key, escaped newlines)
+
+`GSC_SITE` may stay in vars as `sc-domain:kinexisdigital.com`.
+
+## 6. Validate before production
+
+- [ ] `npm run test:all` green locally
+- [ ] Staging Access blocks owner token without browser login
+- [ ] Backup restore verified (`npm run verify-backup`)
+- [ ] CRM dry-run preview reviewed
+- [ ] T-003 run per agent; modes set to `manual_relay` or `direct_verified`
+- [ ] Explicit owner approval for production deploy
