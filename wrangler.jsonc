@@ -17,7 +17,7 @@
     // Staging: separate Worker and separate database. Deploy with:  npm run deploy:staging
     "staging": {
       "name": "kinexis-ops-api-staging",
-      "d1_databases": [{ "binding": "DB", "database_name": "kinexis-ops-staging", "database_id": "REPLACE_WITH_STAGING_ID" }],
+      "d1_databases": [{ "binding": "DB", "database_name": "kinexis-ops-staging", "database_id": "b13f47e7-e759-4696-be04-939bc0ad8fbb" }],
       "vars": { "GSC_SITE": "", "ACCESS_TEAM_DOMAIN": "", "ACCESS_AUD": "" }
     }
   }

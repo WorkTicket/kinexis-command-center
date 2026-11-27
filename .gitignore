@@ -13,3 +13,6 @@ migration/
 command_center_migration*.zip
 *.xlsx
 !**/fixtures/**
+
+.local/
+
