@@ -1,0 +1,34 @@
+{
+ "name": "kinexis-ops-api",
+ "version": "1.0.0",
+ "private": true,
+ "type": "module",
+  "scripts": {
+  "test": "node --no-warnings test/run.mjs",
+  "test:evals": "node --no-warnings test/evals.mjs",
+  "test:all": "npm test && npm run test:evals",
+  "db:local": "wrangler d1 execute kinexis-ops --local --file=schema.sql",
+  "db:remote": "wrangler d1 execute kinexis-ops --remote --file=schema.sql",
+  "make-owner": "node scripts/make-owner.mjs",
+  "deploy:worker": "wrangler deploy",
+  "pretest": "node scripts/build-ui.mjs",
+  "build:ui": "node scripts/build-ui.mjs",
+  "dev": "node scripts/build-ui.mjs && node --no-warnings scripts/dev.mjs --demo",
+  "import:crm": "node scripts/import-crm.mjs",
+  "db:staging": "wrangler d1 execute kinexis-ops-staging --remote --file=schema.sql",
+  "deploy:staging": "wrangler deploy --env staging",
+  "backup": "node scripts/backup.mjs production",
+  "backup:staging": "node scripts/backup.mjs staging",
+  "verify-backup": "node --no-warnings scripts/verify-backup.mjs",
+  "t003": "node scripts/t003.mjs",
+  "import:board": "node scripts/import-board.mjs",
+  "seed:facts": "node scripts/seed-facts.mjs",
+  "seed:roles": "node scripts/seed-roles.mjs"
+ },
+ "devDependencies": {
+  "wrangler": "^4.0.0"
+ },
+ "optionalDependencies": {
+  "xlsx": "^0.18.5"
+ }
+}

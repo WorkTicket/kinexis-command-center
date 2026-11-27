@@ -1,0 +1,24 @@
+{
+  // Production. Deploy with:  npm run deploy:worker   (only after Colton's OK)
+  "name": "kinexis-ops-api",
+  "main": "src/app.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "d1_databases": [{ "binding": "DB", "database_name": "kinexis-ops", "database_id": "REPLACE_WITH_PRODUCTION_ID" }],
+  // Search Console sync, daily at 12:00 UTC (7:00 AM Bogota). Does nothing until the three secrets exist.
+  "triggers": { "crons": ["0 12 * * *"] },
+  "vars": {
+    "GSC_SITE": "sc-domain:kinexisdigital.com",
+    // Fill these in after you create the Cloudflare Access application (DEPLOY_CHECKLIST.md step 6). Empty = Access not enforced yet.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  },
+  "env": {
+    // Staging: separate Worker and separate database. Deploy with:  npm run deploy:staging
+    "staging": {
+      "name": "kinexis-ops-api-staging",
+      "d1_databases": [{ "binding": "DB", "database_name": "kinexis-ops-staging", "database_id": "REPLACE_WITH_STAGING_ID" }],
+      "vars": { "GSC_SITE": "", "ACCESS_TEAM_DOMAIN": "", "ACCESS_AUD": "" }
+    }
+  }
+}

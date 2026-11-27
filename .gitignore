@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.local
+import-preview.json
+.env
+.env.*
+dist/
+.DS_Store
+*.sql.bak
