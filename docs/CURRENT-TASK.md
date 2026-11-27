@@ -1,26 +1,27 @@
 # Current task
 
 ## Goal
-Operational staging for Command Center; freeze major features.
+Secure integration + employee activation (features frozen).
 
 ## Status
-Staging fully wired: GitHub, Worker, D1, Access, custom domain, CRM applied.
+Security verified on staging. CRM 37 leads reconciled. Board partial archive only. API-side T-003 PASS for priority five; live platform T-003 still required.
 
-## Done
-- Private repo `WorkTicket/kinexis-command-center`
-- Staging D1 + Worker + facts/roles + backup
-- Zero Trust org `kinexis.cloudflareaccess.com`
-- Access app on `ops-staging.kinexisdigital.com` (AUD in staging vars)
-- CRM batch `crm-2026-11-27` (37 leads); board archive (2 lines, no activate)
-- Owner Access JWT enforced; employee tokens still work on workers.dev
-- Tokens/secrets in `.local/` only
+## Done this pass
+- Disabled workers.dev bypass; Access-only host
+- Fixed `/sync` D1 “too many compound SELECT terms” bug
+- Security verification doc
+- Lead/outreach/DNC reconciliation
+- Archived 20 pre-reset board lines (no activate)
+- `scripts/t003-staging.mjs` green for grok/seo/sales/qa/claude scopes + sync
 
 ## Next (exact)
-1. Sign into https://ops-staging.kinexisdigital.com/app with Colton email (Access)
-2. Paste employee install lines from `employees/*.md` + tokens in `.local/employee-tokens.json`; run T-003
-3. Optional: import lead batches 03–06 / GSC metrics / experiments per `MIGRATION_REPORT.md`
-4. Production only after explicit owner OK
+1. Owner: paste Group-1 install packets (Grok, Cursor, QA, Compliance) using `.local` tokens + Access headers; run real T-003 per `T003_TEST_PLAN.md`
+2. Export full Google Doc board history → re-run `import-board.mjs` archive → selective activate only after review
+3. Priority T-003: SEO, Sales, Claude (after Group 1)
+4. First real cross-family consensus decision (no simulation)
+5. Live anti-sycophancy evals only after connectivity evidence
+6. Production remains blocked
 
-## Notes
-- API automation against Access host: `.local/access-service-token.json` (CF-Access-Client-Id/Secret)
-- Prefer workers.dev for employee Bearer API until T-003; UI via Access host
+## Blockers needing owner
+- Real ChatGPT/Grok/Claude scheduled Actions with Access headers (or accept manual relay)
+- Full Agent Board Google Doc export

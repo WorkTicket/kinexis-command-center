@@ -17,6 +17,9 @@
     // Staging: separate Worker and separate database. Deploy with:  npm run deploy:staging
     "staging": {
       "name": "kinexis-ops-api-staging",
+      // Custom host only — workers.dev left enabled briefly for cutover then disabled via API after deploy.
+      // Prefer ops-staging.kinexisdigital.com (Access-gated). Do not use unprotected alternate UI routes.
+      "workers_dev": false,
       "d1_databases": [{ "binding": "DB", "database_name": "kinexis-ops-staging", "database_id": "b13f47e7-e759-4696-be04-939bc0ad8fbb" }],
       "vars": {
         "GSC_SITE": "",

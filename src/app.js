@@ -168,8 +168,17 @@ async function listTasks(c){need(c,"read");const u=c.url.searchParams,w=[],a=[];
  for(const k of["owner","status"])if(u.get(k)){w.push(k+"=?");a.push(u.get(k))}
  return[await all(c,"SELECT * FROM tasks"+(w.length?" WHERE "+w.join(" AND "):"")+" ORDER BY priority,updated_at DESC",...a)]}
 async function myQueue(c){need(c,"read");await reclaim(c);const id=c.a.id,since=Number(c.url.searchParams.get("since"))||0,h=await isHalted(c);
- const m=await one(c,"SELECT MAX(x) r FROM (SELECT MAX(updated_at) x FROM tasks WHERE owner=? OR next_owner=? UNION ALL SELECT MAX(ts) FROM messages WHERE to_agent=? UNION ALL SELECT MAX(COALESCE(decided_at,ts)) FROM approvals WHERE requested_by=? UNION ALL SELECT MAX(ts) FROM fact_versions UNION ALL SELECT MAX(ts) FROM conflicts UNION ALL SELECT MAX(updated_at) FROM tasks WHERE owner='unassigned')",id,id,id,id);
- const rev=Math.max(m.r||0,h.ts||0);
+ // D1 rejects large compound SELECTs ("too many terms"); compute rev with separate MAXes.
+ const mx=async(sql,...a)=>((await one(c,sql,...a))?.r)||0;
+ const rev=Math.max(
+  await mx("SELECT MAX(updated_at) r FROM tasks WHERE owner=? OR next_owner=?",id,id),
+  await mx("SELECT MAX(ts) r FROM messages WHERE to_agent=?",id),
+  await mx("SELECT MAX(COALESCE(decided_at,ts)) r FROM approvals WHERE requested_by=?",id),
+  await mx("SELECT MAX(ts) r FROM fact_versions"),
+  await mx("SELECT MAX(ts) r FROM conflicts"),
+  await mx("SELECT MAX(updated_at) r FROM tasks WHERE owner='unassigned'"),
+  h.ts||0
+ );
  if(since&&rev<=since)return[{changed:false,rev}];
  const msgs=await all(c,"SELECT id,from_agent,task_id,kind,substr(body,1,300) body FROM messages WHERE to_agent=? AND read_at IS NULL ORDER BY id LIMIT 5",id);
  if(msgs.length)await run(c,`UPDATE messages SET read_at=? WHERE id IN (${msgs.map(()=>"?").join(",")})`,c.now,...msgs.map(x=>x.id));
