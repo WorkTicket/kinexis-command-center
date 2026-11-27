@@ -1,1 +1,16 @@
-{"excluded_names":["howe plumbing"],"phone_only_ids":["L004"],"flagged_ids":{"L002":"Production score stays 90 and flagged. Do not change it."}}
+{
+  "excluded_names": ["howe plumbing"],
+  "phone_only_ids": ["L004"],
+  "flagged_ids": {
+    "L002": "Production score stays 90 and flagged. Do not change it."
+  },
+  "dnc_ids": {
+    "L034": "Luke Parriott declined 2026-11-24 (FACT). CRM incorrectly still DM_ELIGIBLE. Source: 03_outreach/dnc_optout_list.csv"
+  },
+  "force_status": {},
+  "notes": [
+    "EX001 shadow scores must never be applied to production (EX001_Shadow tab is archive-only).",
+    "Batches 03-06 are not in Excel CRM — import separately after CRM.",
+    "Email on L004 must never be used (phone-only)."
+  ]
+}

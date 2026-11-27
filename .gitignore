@@ -8,3 +8,8 @@ import-preview.json
 dist/
 .DS_Store
 *.sql.bak
+# Operational migration data (PII / business records) — keep local, do not push
+migration/
+command_center_migration*.zip
+*.xlsx
+!**/fixtures/**

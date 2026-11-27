@@ -2,11 +2,26 @@
 
 Do these steps in your own terminal / Cloudflare dashboard. Never paste API tokens into Cursor chat.
 
+## Name reconciliation
+
+| Role | Use this name (matches wrangler) |
+|------|----------------------------------|
+| Staging Worker | `kinexis-ops-api-staging` |
+| Staging D1 | `kinexis-ops-staging` |
+| Production Worker | `kinexis-ops-api` |
+| Production D1 | `kinexis-ops` |
+| Staging hostname (custom) | `ops-staging.kinexisdigital.com` |
+| Production hostname (custom) | `ops.kinexisdigital.com` |
+
+Do not create a second Worker named `kinexis-ops-staging` — that name is reserved for the **database**.
+
 ## 1. Create D1 databases
 
 ```bash
+npx wrangler login
 npx wrangler d1 create kinexis-ops-staging
-npx wrangler d1 create kinexis-ops
+# production DB only when you are ready to prepare prod (not required for staging cutover):
+# npx wrangler d1 create kinexis-ops
 ```
 
 Copy each `database_id` into [`wrangler.jsonc`](../wrangler.jsonc):
