@@ -1,10 +1,12 @@
 # Implementation status — Kinexis Command Center
 
-Updated: 2026-11-27
+Updated: 2026-11-27 (operational phase)
+
+Baseline SHA: `7d21d72` · See `FINAL_READINESS_REPORT.md` and `git rev-parse HEAD`.
 
 ## Blocker note
 
-Claude’s reported 77-test consensus tree was **not available** on this machine. Work continued from the verified **58-test** baseline and implemented the consensus/accountability layer from the mandate. If Claude’s export appears later, diff before merging.
+Claude’s reported 77-test consensus tree was **not available**. Treated as optional future comparison, not a development blocker. GitHub repo `WorkTicket/kinexis-command-center` was not created (`gh` CLI not installed on this machine).
 
 ## Done in this pass
 
