@@ -18,7 +18,11 @@
     "staging": {
       "name": "kinexis-ops-api-staging",
       "d1_databases": [{ "binding": "DB", "database_name": "kinexis-ops-staging", "database_id": "b13f47e7-e759-4696-be04-939bc0ad8fbb" }],
-      "vars": { "GSC_SITE": "", "ACCESS_TEAM_DOMAIN": "", "ACCESS_AUD": "" }
+      "vars": {
+        "GSC_SITE": "",
+        "ACCESS_TEAM_DOMAIN": "kinexis.cloudflareaccess.com",
+        "ACCESS_AUD": "199fdee3946335a2f3f09593c21ab7ce03d354bcf0ef89dde9a8d9c418f94e56"
+      }
     }
   }
 }

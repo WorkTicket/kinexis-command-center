@@ -4,21 +4,23 @@
 Operational staging for Command Center; freeze major features.
 
 ## Status
-GitHub private repo live. Staging Worker + D1 up, facts/roles seeded, backup verified. CRM apply blocked until Cloudflare Access.
+Staging fully wired: GitHub, Worker, D1, Access, custom domain, CRM applied.
 
 ## Done
-- Private repo `WorkTicket/kinexis-command-center` pushed (`main`)
-- Staging D1 + schema + deploy (`kinexis-ops-api-staging`)
-- Owner + 17 employees seeded; tokens in `.local/` (not git)
-- `npm run backup:staging` fixed for Windows and verified
+- Private repo `WorkTicket/kinexis-command-center`
+- Staging D1 + Worker + facts/roles + backup
+- Zero Trust org `kinexis.cloudflareaccess.com`
+- Access app on `ops-staging.kinexisdigital.com` (AUD in staging vars)
+- CRM batch `crm-2026-11-27` (37 leads); board archive (2 lines, no activate)
+- Owner Access JWT enforced; employee tokens still work on workers.dev
+- Tokens/secrets in `.local/` only
 
 ## Next (exact)
-1. Cloudflare Zero Trust Access on staging host → set `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` in `wrangler.jsonc` staging vars → redeploy staging
-2. Apply CRM: `KX_TOKEN=… node scripts/import-crm.mjs migration/.../KINEXIS_Lead_CRM.xlsx --apply --url https://kinexis-ops-api-staging.coltonwehr.workers.dev --batch crm-2026-11-27`
-3. Paste employee install lines (tokens from `.local/employee-tokens.json`); run T-003 per agent
-4. Optional: custom domain `ops-staging.kinexisdigital.com`
-5. Production only after explicit owner OK
+1. Sign into https://ops-staging.kinexisdigital.com/app with Colton email (Access)
+2. Paste employee install lines from `employees/*.md` + tokens in `.local/employee-tokens.json`; run T-003
+3. Optional: import lead batches 03–06 / GSC metrics / experiments per `MIGRATION_REPORT.md`
+4. Production only after explicit owner OK
 
-## Blockers
-- Access not configured (gate for CRM/board import)
-- Employee ChatGPT/Grok/Claude install is manual paste
+## Notes
+- API automation against Access host: `.local/access-service-token.json` (CF-Access-Client-Id/Secret)
+- Prefer workers.dev for employee Bearer API until T-003; UI via Access host

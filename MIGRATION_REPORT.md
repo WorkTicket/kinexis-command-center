@@ -77,8 +77,10 @@ Secret scan of source tree before push: **CLEAN**.
 | Facts + 17 roles | Seeded; employee tokens in `.local/employee-tokens.json` |
 | `cursor` mode | `configured` |
 | Backup | Verified (`npm run backup:staging`) |
-| Cloudflare Access | **Not set** — block CRM apply until Zero Trust AUD/team domain filled |
-| Custom host `ops-staging.kinexisdigital.com` | Not attached yet |
+| Cloudflare Access | Org `kinexis.cloudflareaccess.com`; app AUD wired in staging vars |
+| Custom host `ops-staging.kinexisdigital.com` | Attached + Access-gated (login required) |
+| CRM apply | Batch `crm-2026-11-27` — 37 leads imported |
+| Board | Archive-only import (2 lines); not activated |
 | Production deploy | Blocked until owner OK |
 
 See `docs/STAGING_SETUP.md` and `docs/EMPLOYEE_INSTALL.md`.
