@@ -15,4 +15,5 @@ command_center_migration*.zip
 !**/fixtures/**
 
 .local/
+backups/
 

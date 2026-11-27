@@ -52,10 +52,10 @@ KX_TOKEN=… node scripts/import-crm.mjs migration/command_center_migration_2026
 
 ## GitHub
 
-Remote configured: `https://github.com/WorkTicket/kinexis-command-center.git`  
-Push status: **blocked** — `Repository not found` (create empty **private** repo under WorkTicket with that exact name, no README, then re-run `git push -u origin main`).  
+Remote: `https://github.com/WorkTicket/kinexis-command-center.git` (private)  
+Push status: **live** — `main` at staging wire-up (`9c28796`+) after migration intake.  
 Secret scan of source tree before push: **CLEAN**.  
-`migration/` is gitignored (PII / business data stays local).
+`migration/` and `.local/` are gitignored (PII / tokens stay local).
 
 ## Cloudflare staging (reconciled names)
 
@@ -65,6 +65,20 @@ Secret scan of source tree before push: **CLEAN**.
 | D1 | `kinexis-ops-staging` | `kinexis-ops-staging` | Align |
 | Staging host | workers.dev or custom | `ops-staging.kinexisdigital.com` | Add custom domain after Worker exists |
 | Production host | — | `ops.kinexisdigital.com` | After staging verification only |
-| Access | Empty vars in wrangler | Zero Trust | Required before data import apply |
+| Access | Empty vars in wrangler | Zero Trust | **Still required** before CRM/board apply |
+
+### Staging progress (2026-11-27)
+
+| Step | Status |
+|------|--------|
+| D1 `kinexis-ops-staging` | Created `b13f47e7-e759-4696-be04-939bc0ad8fbb`; schema applied |
+| Worker `kinexis-ops-api-staging` | Deployed → `https://kinexis-ops-api-staging.coltonwehr.workers.dev` |
+| Owner token | Registered; stored in `.local/staging-owner-token.txt` |
+| Facts + 17 roles | Seeded; employee tokens in `.local/employee-tokens.json` |
+| `cursor` mode | `configured` |
+| Backup | Verified (`npm run backup:staging`) |
+| Cloudflare Access | **Not set** — block CRM apply until Zero Trust AUD/team domain filled |
+| Custom host `ops-staging.kinexisdigital.com` | Not attached yet |
+| Production deploy | Blocked until owner OK |
 
 See `docs/STAGING_SETUP.md` and `docs/EMPLOYEE_INSTALL.md`.
