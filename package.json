@@ -23,6 +23,11 @@
   "backup:staging": "node scripts/backup.mjs staging",
   "verify-backup": "node --no-warnings scripts/verify-backup.mjs",
   "t003": "node scripts/t003.mjs",
+  "prepare:grok": "node scripts/prepare-grok-t003.mjs",
+  "prepare:employee": "node scripts/prepare-employee-t003.mjs",
+  "verify:employee": "node scripts/verify-employee-t003.mjs",
+  "t003:cursor": "node scripts/run-cursor-t003.mjs",
+  "t003:staging": "node scripts/t003-staging.mjs",
   "import:board": "node scripts/import-board.mjs",
   "seed:facts": "node scripts/seed-facts.mjs",
   "seed:roles": "node scripts/seed-roles.mjs"

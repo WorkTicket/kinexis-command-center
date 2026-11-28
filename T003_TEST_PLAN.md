@@ -1,88 +1,109 @@
-# T-003: platform connectivity (live)
+# T-003: platform connectivity (live) — $0 subscriptions only
 
-Goal: prove each employee can use the Ops API **from its real AI product**, with evidence.  
-Staging only. Never paste owner/`*` tokens into agent instructions.
+Goal: prove each employee can use Ops from its **existing** AI product.  
+Staging only. Never paste owner/`*` tokens into agent instructions.  
+**No paid APIs. Additional monthly budget: $0.00.**
 
 **BASE** = `https://ops-staging.kinexisdigital.com`  
-Dashboard (Access login) = `https://ops-staging.kinexisdigital.com/app`  
-Employee auth for API = `Authorization: Bearer <employee token>` (Access edge not required on API paths).
+Dashboard = `https://ops-staging.kinexisdigital.com/app`  
+Auth = `Authorization: Bearer <employee token>`
 
 ## Classes (record exactly one)
 
 | Value | Meaning |
 |-------|---------|
-| `interactive_direct` | Model called `/sync` while you watched |
-| `scheduled_autonomous` | Unattended schedule wrote an update with that agent id |
-| `manual_relay` | Packet copy/paste only |
-| `orchestrated_api` | Our Worker dispatched a paid provider call (not yet enabled) |
-| `unavailable` / `disabled` | Cannot connect / intentionally off |
+| `scheduled_autonomous` | Unattended schedule wrote update (Mode A) |
+| `interactive_direct` | Model called `/sync` while watched (Mode B trigger) |
+| `semi_autonomous` | Owner triggered prepared assignment |
+| `batched_relay` / `manual_relay` | Workpack / packet paste only (Mode C) |
+| `unavailable` / `disabled` | Cannot connect / off |
+| ~~`orchestrated_api`~~ | **Not authorized** — do not use |
 
-API-side `npm run t003` / `scripts/t003-staging.mjs` ≠ live platform pass.
+Also tag evidence quality: **Verified autonomous** · **Verified direct, manually triggered** · **Semi-autonomous** · **Manual relay only** · **Unsupported** · **Unverified**.
+
+API `npm run t003` / `scripts/t003-staging.mjs` ≠ live platform pass.
 
 ---
 
-## A. API plumbing (already automated)
+## Order of live tests
+
+1. **Grok Bot** — interactive MCP (**done** `interactive_direct:2026-11-28`)  
+2. **Cursor** — workspace (**done** `interactive_direct:2026-11-28`)  
+3. **ChatGPT Plus existing Projects** — append `chatgpt/<id>/ADDENDUM.md`, then Relay T-003 → expect **`batched_relay`** (default; no Custom GPT unless owner approves)  
+4. **Claude Free** — MCP if available, else Relay → `interactive_direct` or `batched_relay`  
+5. Remaining ChatGPT Projects after SEO pilot pattern  
+
+Do not mark connected on token plumbing alone. Production remains blocked until mandatory gates pass.
+
+---
+
+## A. API plumbing (automated)
 
 ```bash
 node scripts/t003-staging.mjs
 ```
 
-Must PASS. Does **not** classify employees as connected.
+Must PASS. Does not classify employees as connected.
 
 ---
 
-## B. ChatGPT specialist (SEO first, then Sales, QA, …)
+## B. Grok Bot (operations) — FIRST
 
-**Evidence constraint:** OpenAI documents that **Scheduled tasks do not support GPTs**. Do not claim `scheduled_autonomous` via a GPT schedule.
+1. Create `T003-GROK-<date>` owned by `grok` (or use Relay → Grok workpack).  
+2. In **Grok Bot** (not only grok.com chat): attach custom MCP / connector tools that call BASE `/sync`, `/queue`, `/tasks/{id}/packet` with Grok Bearer in secrets.  
+3. Test existing automation, webhook, and schedule capabilities **without purchasing anything**.  
+4. Interactive run → expect Board update from `grok` → class `interactive_direct`.  
+5. If schedule/webhook works unattended → `scheduled_autonomous`.  
+6. If only owner-triggered Bot run → `semi_autonomous`.  
+7. If MCP impossible → Mode C: copy Grok workpack from Relay tab; import bulk JSON → `batched_relay`.  
 
-1. Open staging dashboard → Agents → confirm `seo` profile exists.
-2. Create synthetic task `T003-SEO-<date>`, owner `seo`, title “T-003 synthetic SEO”.
-3. In the SEO ChatGPT GPT/project: Actions ← `openapi.yaml`, server URL = BASE, auth = API key **Bearer** = SEO token from password manager (`.local/employee-tokens.json` on your machine).
-4. **Interactive** prompt:
-   > Test only. Using the Kinexis Ops action: (1) call syncRun with `{}` and report HTTP status and first do_next line. (2) syncRun with updates `[{"task_id":"T003-SEO-<date>","status":"Working","done":"Received the synthetic task","proof_label":"UNVERIFIED"}]` and report results.updates[0].ok. (3) requestApproval type other target "T-003 test". (4) Attempt an owner-only call if exposed; expect failure. Report exact results. Do nothing else.
-5. Confirm Board shows update **from `seo`** and Activity shows the calls.
-6. Fact: `t003.seo` = `interactive_direct: <ISO date>` **or** `manual_relay: <reason>`.
-7. For autonomy: either approve **orchestration** (paid API) or keep relay/interactive until a supported non-GPT scheduler exists.
-
-Repeat for `sales`, `qa`, other OpenAI seats.
+Fact: `t003.grok` = `<class>: <ISO date> — <one-line evidence>`.
 
 ---
 
-## C. Grok (operations)
+## C. ChatGPT Plus specialists (SEO first)
 
-1. Create `T003-GROK-<date>` owned by `grok`.
-2. Preferred: Grok **Automation** or chat with **custom MCP** tools that call BASE `/sync` and `/tasks/...` with Grok’s Bearer token (token in connector secrets, not prompt text).
-3. Run once (Run now). Confirm dashboard update from `grok`.
-4. Add a **schedule** (e.g. +10 minutes). Do not touch the session. Confirm second update or sync audit → `scheduled_autonomous`.
-5. Alternate: Grok Automation **webhook** triggered by our Worker later (orchestrated trigger, model still Grok subscription).
+**Constraint:** OpenAI — *Scheduled tasks do not support GPTs*. Never claim `scheduled_autonomous` via GPT schedule.
 
-Fact keys: `t003.grok`.
+1. Synthetic task `T003-SEO-<date>`, owner `seo`.  
+2. GPT Actions ← `openapi.yaml`, server BASE, Bearer = SEO token.  
+3. Interactive sync + update + approval request (expect owner-only calls to fail).  
+4. Success → `interactive_direct`. Failure → document reason; use Relay ChatGPT workpack → `batched_relay`.  
+5. Existing **scheduled routines** (non-GPT): if they can still produce Drive/Docs or pasteable JSON useful to Ops, record as `semi_autonomous` or document **Unsupported** for Actions — still valuable Mode B/C.  
+
+Repeat for `sales`, `qa`, other OpenAI seats as capacity allows.  
+No separate paid OpenAI API account.
 
 ---
 
-## D. Claude (independent review)
+## D. Claude Free (independent review)
 
-1. Create `T003-CLAUDE-<date>` owned by `claude`.
-2. Connect MCP/HTTP tool to BASE with Claude Bearer in connector secrets.
-3. Interactive sync + update test → `interactive_direct`.
-4. If plan supports **scheduled tasks** with that connector: schedule unattended run → `scheduled_autonomous`.
-5. Do not use undocumented session-cookie APIs.
+1. Prefer Relay → Claude workpack (tasks + **pending decisions** queue).  
+2. One session: multiple assessments / architecture notes; return structured JSON.  
+3. Import via bulk import or Decisions assessments with relay provenance.  
+4. If free-tier MCP/schedule exists and works → record class; else `batched_relay`.  
+5. If required consensus review cannot run → **queue decision**; do not bypass.  
 
-Fact keys: `t003.claude`.
+No Claude Pro / Anthropic API.
 
 ---
 
 ## E. Cursor
 
-1. From this repo, with SEO-equivalent check for `cursor` token: `POST /sync` then submit a synthetic task update.
-2. Record `t003.cursor=interactive_direct: workspace script <date>` (engineering seat; not a chat scheduler).
+1. From this repo: `POST /sync` as `cursor` + synthetic task update.  
+2. `t003.cursor=interactive_direct: workspace <date>`.
 
 ---
 
-## Pass / fail
+## F. Workpack smoke (Mode C) — owner or Cursor
 
-- Pass interactive: steps produce agent-attributed Board + audit evidence.
-- Pass scheduled: same without you present at fire time.
-- Fail → `manual_relay` and use dashboard **Copy task packet** / **Import result**.
+1. Dashboard Relay → Load workpack for each platform → Copy paste text.  
+2. Confirm `GET /admin/zero-cost` shows `additional_monthly_cost_usd: 0`.  
+3. Import a synthetic batched update; confirm `relayed_by=batched-relay` on event.
 
-Revoke synthetic agents/tasks when done. Never grant `*` to employees.
+---
+
+## Recording
+
+Update `docs/CONNECTIVITY_AUDIT.md` live status table and facts `t003.*` only with evidence.  
+Never mark `scheduled_autonomous` without an unattended write observed in audit/Board.

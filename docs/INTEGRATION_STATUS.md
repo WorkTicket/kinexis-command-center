@@ -2,7 +2,9 @@
 
 Date: 2026-11-27  
 Primary URL: `https://ops-staging.kinexisdigital.com`  
-workers.dev: disabled
+workers.dev: disabled  
+
+**Budget:** additional monthly cost **$0.00**. Paid API orchestration removed from roadmap. See [ORCHESTRATION_DESIGN.md](./ORCHESTRATION_DESIGN.md), [GROK_BOT_INVESTIGATION.md](./GROK_BOT_INVESTIGATION.md).
 
 ## Security
 
@@ -36,28 +38,38 @@ Why only two lines from “current”: parser requires pipe-separated lines with
 
 Script: `scripts/t003-staging.mjs` (Access service token + Bearer).
 
-| Agent | Auth | Scope denials | `/sync` | Live ChatGPT/Grok/Claude scheduled T-003 |
-|-------|------|---------------|---------|------------------------------------------|
+| Agent | Auth | Scope denials | `/sync` | Live platform T-003 |
+|-------|------|---------------|---------|---------------------|
 | synthetic restricted | PASS | PASS | PASS | n/a |
-| grok | PASS | PASS | PASS | **Pending** |
-| seo | PASS | PASS | PASS | **Pending** |
+| grok | PASS | PASS | PASS | **`interactive_direct:2026-11-28`** (live Bot MCP; routine pending first unattended run) |
+| seo | PASS | PASS | PASS | **Pending** (Actions / workpack) |
 | sales | PASS | PASS | PASS | **Pending** |
 | qa | PASS | PASS | PASS | **Pending** |
-| claude | PASS | PASS | PASS | **Pending** |
-| remaining 12 | tokens exist | not yet batch-tested | not yet | **Pending** |
+| claude | PASS | PASS | PASS | **Pending** (batched Free review) |
+| remaining 12 | tokens exist | not yet batch-tested | not yet | Mode B/C OK under $0 |
 
-Classification rule: do **not** mark `direct_verified` from role seed or API-side script alone. Record `t003.<id>` facts only after platform evidence per `T003_TEST_PLAN.md`.
+Classification: do **not** mark connected from API script alone. Record `t003.<id>` only after platform evidence. Classes: `scheduled_autonomous` / `interactive_direct` / `semi_autonomous` / `batched_relay` — never `orchestrated_api`.
+
+## Zero-cost hybrid ops
+
+| Feature | Status |
+|---------|--------|
+| `GET /admin/workpacks/{platform}` | Implemented |
+| `POST /admin/workpacks/import` | Implemented |
+| `GET /admin/zero-cost` | Implemented (`additional_monthly_cost_usd: 0`) |
+| Dashboard Relay tab | Implemented |
+| Grok Bot MCP proxy Worker | Not built yet (optional; CF-only, no model API) |
 
 ## Employee install (Group 1 first)
 
 Packets (no secrets): `employees/{grok,cursor,qa,compliance,seo,sales,claude}.md` + shared `employees/CONSTITUTION.md`.
 
-Credentials: `.local/employee-tokens.json` + Access client pair in `.local/access-service-token.json`.
+Credentials: `.local/employee-tokens.json` (gitignored).
 
 BASE: `https://ops-staging.kinexisdigital.com`  
-M2M headers required: `CF-Access-Client-Id`, `CF-Access-Client-Secret`, plus employee `Authorization: Bearer …`.
+Agent API: employee `Authorization: Bearer …` only (Access protects `/app` dashboard, not `/sync`).  
 
-If a platform cannot send Access headers → **manual relay** until Actions/custom headers work.
+If a platform cannot call HTTP → Mode C Relay workpack.
 
 ## Cross-platform consensus / live evals
 

@@ -37,9 +37,10 @@ h2{font-size:14px;margin:14px 0 6px}code{font-size:12px;word-break:break-all}
 <header><h1>Kinexis Command Center</h1><span id="hb"></span><button class="b" data-a="reload">Refresh</button><button class="b" data-a="out">Sign out</button></header>
 <nav id="nav"></nav><main id="main"></main></div><div id="toast" hidden></div>
 <script>
-var TABS=[["today","Today"],["board","Board"],["decisions","Decisions"],["goals","Goals"],["agents","Agents"],["leads","Leads"],["ops","Ops"]];
+var TABS=[["today","Today"],["board","Board"],["relay","Relay"],["decisions","Decisions"],["goals","Goals"],["agents","Agents"],["leads","Leads"],["ops","Ops"]];
 var STAT=["Ready","Working","Waiting","Blocked","Done"],PRESET={chatgpt:["read","tasks:write","approvals:request"],grok:["read","goals:write","metrics:write","leads:write","dm:log","tasks:write","approvals:request","releases:write","routines:write"],coding:["read","tasks:write","approvals:request","releases:write"]};
-var S={tab:"today",tok:null,sum:null,dm:null,leads:[],open:null,th:null,newtok:null,dec:null};
+var PLATS=[["grok","Grok Bot"],["chatgpt","ChatGPT Plus"],["claude","Claude Free"],["cursor","Cursor"]];
+var S={tab:"today",tok:null,sum:null,dm:null,leads:[],open:null,th:null,newtok:null,dec:null,zc:null,wp:null,wpPlat:"grok"};
 var $=function(s){return document.querySelector(s)};
 function E(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function link(u){return/^https:\/\//.test(u||"")?E(u):"#"}
@@ -51,7 +52,7 @@ async function api(m,p,b){var h={authorization:"Bearer "+S.tok};if(b!==undefined
 async function act(f,ok){try{await f();if(ok)toast(ok)}catch(e){toast(e.message+(e.body&&e.body.lint?": "+e.body.lint.join("; "):""),true)}await load()}
 function out(){try{sessionStorage.removeItem("kx")}catch(e){}S.tok=null;$("#app").hidden=true;$("#login").hidden=false}
 async function login(t){S.tok=t;try{await api("GET","/me");try{sessionStorage.setItem("kx",t)}catch(e){}$("#login").hidden=true;$("#app").hidden=false;await load()}catch(e){S.tok=null;$("#lerr").textContent="That token was not accepted."}}
-async function load(){if(!S.tok)return;try{var r=await Promise.all([api("GET","/summary"),api("GET","/dm/today"),api("GET","/leads")]);S.sum=r[0];S.dm=r[1];S.leads=r[2];if(S.open)S.th=await api("GET","/tasks/"+encodeURIComponent(S.open))}catch(e){if(e.message!=="Signed out")toast(e.message,true)}render()}
+async function load(){if(!S.tok)return;try{var r=await Promise.all([api("GET","/summary"),api("GET","/dm/today"),api("GET","/leads"),api("GET","/admin/zero-cost")]);S.sum=r[0];S.dm=r[1];S.leads=r[2];S.zc=r[3];if(S.open)S.th=await api("GET","/tasks/"+encodeURIComponent(S.open))}catch(e){if(e.message!=="Signed out")toast(e.message,true)}render()}
 function typing(){var a=document.activeElement;return a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$("#main").contains(a)}
 function opts(list,sel){return list.map(function(x){return"<option"+(x===sel?" selected":"")+">"+E(x)+"</option>"}).join("")}
 function agentIds(){return(S.sum?S.sum.agents:[]).filter(function(a){return a.active}).map(function(a){return a.id})}
@@ -61,7 +62,21 @@ function mrLabel(mr){if(!mr)return'<span class="wn">not recorded</span>';return"
 function render(){if(!S.sum)return;var s=S.sum;
  $("#hb").innerHTML=s.halted.on?'<span class="er">All DMs halted</span>':'<button class="b d" data-a="halt">Halt all DMs</button>';
  $("#nav").innerHTML=TABS.map(function(t){var n=t[0]==="today"?s.needs_colton.tasks.length+s.needs_colton.approvals.length+s.conflicts.length+s.opps.length+s.experiments_due.length+(s.decisions||[]).filter(function(d){return/needs_owner|escalated|blocked|revise/.test(d.status)}).length:t[0]==="decisions"?(s.decisions||[]).length:0;return'<button data-t="'+t[0]+'" class="'+(t[0]===S.tab?"on":"")+'">'+t[1]+(n?" ("+n+")":"")+"</button>"}).join("");
- $("#main").innerHTML=(s.halted.on?'<div class="halt"><b>All DMs and browser routines are halted.</b> '+E(s.halted.reason)+' <button class="b" data-a="resume" style="margin-left:6px">Resume</button></div>':"")+({today:vToday,board:vBoard,decisions:vDecisions,goals:vGoals,agents:vAgents,leads:vLeads,ops:vOps})[S.tab]()}
+ $("#main").innerHTML=(s.halted.on?'<div class="halt"><b>All DMs and browser routines are halted.</b> '+E(s.halted.reason)+' <button class="b" data-a="resume" style="margin-left:6px">Resume</button></div>':"")+({today:vToday,board:vBoard,relay:vRelay,decisions:vDecisions,goals:vGoals,agents:vAgents,leads:vLeads,ops:vOps})[S.tab]()}
+function vRelay(){var z=S.zc||{},h='<div class="card"><div class="row"><b class="g">Zero additional cost</b><span class="tag ok">+$'+E(String(z.additional_monthly_cost_usd!=null?z.additional_monthly_cost_usd:0))+'/mo tracked</span></div><div class="sm mut">Use existing Grok Bot, ChatGPT Plus, Claude Free, Cursor, Cloudflare. No paid OpenAI/Anthropic/xAI APIs. Paid orchestration removed from roadmap.</div>';
+  h+='<div class="sm" style="margin-top:6px">Open tasks: <b>'+E(z.open_tasks||0)+'</b> · Stale: <b>'+E(z.stale_tasks||0)+'</b> · Modes: '+E(JSON.stringify(z.integration_mode_counts||{}))+'</div></div>';
+  h+='<div class="card"><b>Platform workpack (Mode C batched relay)</b><div class="sm mut">One consolidated packet per platform. Owner pastes into that subscription once, returns one JSON, imports below.</div><div class="row" style="margin-top:6px">';
+  h+=PLATS.map(function(p){return'<button class="b'+(S.wpPlat===p[0]?" p":"")+'" data-a="wpplat" data-id="'+p[0]+'">'+E(p[1])+"</button>"}).join("");
+  h+='<button class="b p" data-a="loadwp">Load workpack</button><button class="b" data-a="copywp"'+(S.wp&&S.wp.paste_text?"":" disabled")+'>Copy paste text</button></div>';
+  if(S.wp){h+='<div class="sm" style="margin-top:8px"><b>'+E(S.wp.label)+'</b> · '+E(S.wp.mode_hint||"")+'</div>';
+   h+='<div class="sm mut">Employees with packets: '+(((S.wp.employees||[]).filter(function(e){return e.packets&&e.packets.length}).map(function(e){return E(e.id)+" ("+e.packets.length+")"}).join(", "))||"none")+'</div>';
+   if(S.wp.pending_reviews&&S.wp.pending_reviews.length)h+='<h2>Pending independent reviews (Claude queue)</h2>'+S.wp.pending_reviews.map(function(d){return'<div class="card sm"><b>'+E(d.id)+'</b> <span class="tag">'+E(d.risk_level)+'</span> <span class="tag">'+E(d.status)+'</span><div>'+E(d.question)+"</div></div>"}).join("");
+   h+='<label>Paste text (read-only preview)</label><textarea id="wppaste" readonly style="min-height:120px">'+E(S.wp.paste_text||"")+"</textarea>"}
+  h+='</div><div class="card"><b>Bulk structured result import</b><div class="sm mut">Paste the platform’s return JSON. Updates are attributed to each task owner with <code>relayed_by=batched-relay</code>.</div>';
+  h+='<textarea id="bulkrelay" placeholder=\'{"updates":[{"task_id":"KX-…","for_agent":"seo","status":"Working","done":"…","proof_label":"UNVERIFIED"}]}\'></textarea>';
+  h+='<div class="row" style="margin-top:6px"><button class="b p" data-a="importbulk">Import bulk results</button></div></div>';
+  h+='<h2>Employee integration status</h2><div class="card sc"><table><tr><th>Agent</th><th>Family</th><th>Mode</th></tr>'+(z.profiles||[]).map(function(p){return"<tr><td><b>"+E(p.agent_id)+"</b></td><td>"+E(p.model_family)+"</td><td>"+E(p.integration_mode)+"</td></tr>"}).join("")+"</table></div>";
+  return h}
 function vToday(){var s=S.sum,d=S.dm,h="",n=s.needs_colton;
  h+='<div class="cols" style="margin-bottom:10px">'+[
   ['Monthly revenue',mrLabel(s.mrr)],
@@ -110,7 +125,7 @@ function vAgents(){var s=S.sum,h="";
  if(S.newtok)h+='<div class="card" style="border-color:var(--wn)"><b>Token for '+E(S.newtok.id)+'</b> (shown once)<br><code>'+E(S.newtok.token)+'</code><div class="sm wn">Put it in that agent’s secret settings now. Never paste it into chat or a document.</div><div class="row" style="margin-top:6px"><button class="b" data-a="copytok">Copy</button><button class="b" data-a="hidetok">I saved it</button></div></div>';
  h+='<div class="card"><b>The only instruction an agent needs</b><div class="sm mut">Paste this one line into its instructions. The API serves the full, always-current guide itself.</div><code id="line">Your instructions are at '+E(location.origin)+'/guide. Once per run, call POST '+E(location.origin)+'/sync with your token as a Bearer header, then do what do_next says. Follow the AI Employee Constitution.</code><div class="row" style="margin-top:6px"><button class="b" data-a="copyline">Copy line</button><button class="b" data-a="exportcfgs">Export all employee configs</button></div></div>';
  h+='<div class="card"><b>Add an agent</b><div class="row"><div class="g"><label>ID</label><input id="ai" placeholder="seo"></div><div class="g"><label>Type</label><select id="at"><option value="chatgpt">ChatGPT role</option><option value="grok">Grok (orchestrator)</option><option value="coding">Coding</option></select></div></div><div class="row" style="margin-top:6px"><button class="b p" data-a="newagent">Create and show token</button></div></div>';
- h+='<div class="sm mut" style="margin:6px 0">Registered is not connected. Modes: not_configured, configured, manual_relay, direct_verified, degraded, disabled. Constitution '+E(s.constitution_version||"")+'</div>';
+ h+='<div class="sm mut" style="margin:6px 0">Registered ≠ connected. Modes include batched_relay, semi_autonomous, interactive_direct, scheduled_autonomous. Constitution '+E(s.constitution_version||"")+' · Additional API budget $0</div>';
  h+='<div class="card sc"><table><tr><th>Agent</th><th>Last call</th><th>Open</th><th>Access</th><th>Config</th><th></th></tr>'+s.agents.map(function(a){var sc="";try{sc=JSON.parse(a.scopes).join(", ")}catch(e){}return'<tr><td><b>'+E(a.id)+'</b>'+(a.active?"":' <span class="tag er">revoked</span>')+'</td><td>'+ago(a.last_seen)+'</td><td>'+a.open+'</td><td class="sm mut">'+E(sc)+'</td><td><button class="b" data-a="copycfg" data-id="'+E(a.id)+'">Copy install</button></td><td>'+(a.active&&a.id!=="colton"?'<button class="b d" data-a="revoke" data-id="'+E(a.id)+'">Revoke</button>':"")+'</td></tr>'}).join("")+'</table></div>';
  h+='<div class="card"><b>Message an agent</b><div class="row"><select id="mt" style="width:auto">'+opts(agentIds())+'</select><select id="mk2" style="width:auto">'+opts(["info","question","answer","blocker"])+'</select><input class="g" id="mb2" maxlength="600" placeholder="Short message"><button class="b" data-a="msg2">Send</button></div></div>';return h}
 function vLeads(){var by={};S.leads.forEach(function(l){(by[l.status]=by[l.status]||[]).push(l)});
@@ -168,6 +183,11 @@ document.addEventListener("click",function(ev){var b=ev.target.closest("[data-t]
  if(a==="copypacket")return act(async function(){var p=await api("GET","/tasks/"+q(S.open)+"/packet");await navigator.clipboard.writeText(JSON.stringify(p,null,1))},"Packet copied. Paste it to the agent.");
  if(a==="importres")return act(async function(){var o;try{o=JSON.parse(val("relay"))}catch(e){throw new Error("That is not valid JSON")}
   var r=await api("POST","/sync",{updates:(o.updates||[]).map(function(x){x.relayed_by="manual-relay";return x})});var bad=((r.results&&r.results.updates)||[]).filter(function(x){return!x.ok});if(bad.length)throw new Error(bad.map(function(x){return x.task_id+": "+x.error}).join("; "))},"Result imported");
+ if(a==="wpplat"){S.wpPlat=id;S.wp=null;return render()}
+ if(a==="loadwp")return act(async function(){S.wp=await api("GET","/admin/workpacks/"+q(S.wpPlat||"grok"));S.tab="relay"},"Workpack loaded");
+ if(a==="copywp"){try{navigator.clipboard.writeText((S.wp&&S.wp.paste_text)||"");toast("Workpack copied")}catch(e){toast("Copy failed",true)}return}
+ if(a==="importbulk")return act(async function(){var o;try{o=JSON.parse(val("bulkrelay"))}catch(e){throw new Error("That is not valid JSON")}
+  var r=await api("POST","/admin/workpacks/import",{updates:o.updates||[],relayed_by:"batched-relay"});var bad=((r.results&&r.results.updates)||[]).filter(function(x){return!x.ok});if(bad.length)throw new Error(bad.map(function(x){return x.task_id+": "+x.error}).join("; "));document.getElementById("bulkrelay").value=""},"Bulk results imported");
  if(a==="rres")return act(function(){return api("POST","/routines/"+q(id)+"/resume")},"Resumed");
  if(a==="newdec")return act(async function(){var body={question:val("dq"),proposal:val("dp"),kind:val("dk")};if(val("de"))body.evidence=[{source:val("de"),quality:"medium"}];var r=await api("POST","/decisions",body);S.dec=await api("GET","/decisions/"+q(r.id)+"/packet");S.tab="decisions"},"Decision proposed");
  if(a==="opendec")return act(async function(){S.dec=await api("GET","/decisions/"+q(id)+"/packet");S.tab="decisions"});

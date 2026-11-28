@@ -5,6 +5,7 @@ import {verifyAccess} from "./access.js";
 import {syncGsc} from "./gsc.js";
 import {createDecisionHandlers} from "./decisions.js";
 import {ROLES,CONSTITUTION_VERSION,roleById} from "./roles.js";
+import {handleMcp,tickGrokBotWebhook} from "./mcp.js";
 const SCOPES=["read","goals:write","metrics:write","leads:write","dm:log","tasks:write","approvals:request","approvals:decide","releases:write","routines:write"];
 const STATUSES=["Ready","Working","Waiting","Blocked","Done"];
 const VERDICTS=["PASS","FAIL","NOT VERIFIED"];
@@ -267,7 +268,7 @@ async function revoke(c){if(!isAdmin(c))bad(403,"Owner only");await run(c,"UPDAT
 async function setProfile(c){if(!isAdmin(c))bad(403,"Owner only");const id=c.params.id;if(!await agentExists(c,id))bad(404,"Unknown agent");
  const b=c.body,role=roleById(id);
  const family=["openai","anthropic","xai","cursor","human","unknown"].includes(b.model_family)?b.model_family:(role?.model_family||"unknown");
- const MODES=["not_configured","configured","manual_relay","relay_only","direct_verified","verified","degraded","disabled","unverified"];
+ const MODES=["not_configured","configured","manual_relay","relay_only","batched_relay","semi_autonomous","interactive_direct","scheduled_autonomous","direct_verified","verified","degraded","disabled","unverified"];
  const mode=MODES.includes(b.integration_mode)?b.integration_mode:"not_configured";
  await run(c,"INSERT INTO agent_profiles(agent_id,role_title,model_family,objectives,kpi,constitution_version,integration_mode,permitted_tools,prohibited,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET role_title=excluded.role_title,model_family=excluded.model_family,objectives=excluded.objectives,kpi=excluded.kpi,constitution_version=excluded.constitution_version,integration_mode=excluded.integration_mode,updated_at=excluded.updated_at",
   id,b.role_title||role?.name||id,family,b.objectives||role?.objectives||"",b.kpi||role?.kpi||"",b.constitution_version||CONSTITUTION_VERSION,mode,JSON.stringify(b.permitted_tools||[]),JSON.stringify(b.prohibited||["modify_own_permissions","approve_own_high_impact","edit_own_performance","edit_evaluation_rubric"]),c.now);
@@ -443,13 +444,85 @@ async function leaseOp(c){need(c,"tasks:write");const t=await ownedTask(c,c.para
  return[{id:t.id,released:rel}]}
 async function packet(c){need(c,"read");const t=(await one(c,"SELECT * FROM tasks WHERE id=?",c.params.id.toUpperCase()))||bad(404,"Task not found");
  if(t.owner!==c.a.id&&t.next_owner!==c.a.id&&!isAdmin(c))bad(403,"The packet is for the task's owner");
+ return[await buildPacket(c,t)]}
+async function buildPacket(c,t){
  let sp={};try{sp=JSON.parse(t.spec||"{}")}catch{}
  const g=t.goal_id?await one(c,"SELECT id,title,current,target,due FROM goals WHERE id=?",t.goal_id):null,tags=sp.fact_tags||[];
  const facts=(await curFacts(c)).filter(f=>tags.some(x=>f.tags.split(",").includes(x))).map(f=>({key:f.key,value:f.value,verified:!!f.verified}));
- return[{task:t.id,title:t.title,for_agent:t.owner,priority:t.priority,status:t.status,goal:g,action:sp.action||t.title,acceptance:sp.acceptance||null,deliverable:sp.deliverable||null,
+ return{task:t.id,title:t.title,for_agent:t.owner,priority:t.priority,status:t.status,goal:g,action:sp.action||t.title,acceptance:sp.acceptance||null,deliverable:sp.deliverable||null,
   constraints:sp.constraints||[],evidence_refs:sp.evidence_refs||[],facts,handoff_to:sp.handoff_to||null,
   last_update:await one(c,"SELECT done,need,next,proof_label FROM task_events WHERE task_id=? ORDER BY id DESC LIMIT 1",t.id),
-  report_with:"POST /sync updates:[{task_id,status,done,proof_label,proof,need,next}]"}]}
+  report_with:"POST /sync updates:[{task_id,status,done,proof_label,proof,need,next}]"}
+}
+const PLATFORMS={chatgpt:{label:"ChatGPT Plus specialists",families:["openai"],ids:null},
+ grok:{label:"Grok / Grok Bot operations",families:["xai"],ids:["grok"]},
+ claude:{label:"Claude Free independent review",families:["anthropic"],ids:["claude"]},
+ cursor:{label:"Cursor engineering",families:["cursor"],ids:["cursor"]}};
+function platformAgents(platform){
+ const p=PLATFORMS[platform];if(!p)return null;
+ if(p.ids)return p.ids;
+ return ROLES.filter(r=>p.families.includes(r.model_family)).map(r=>r.id);
+}
+async function platformWorkpack(c){
+ if(!isAdmin(c))bad(403,"Owner only");
+ const platform=String(c.params.platform||"").toLowerCase();
+ const ids=platformAgents(platform);if(!ids)bad(404,"Unknown platform. Use chatgpt, grok, claude, or cursor");
+ const employees=[];
+ for(const id of ids){
+  const prof=await one(c,"SELECT role_title,model_family,integration_mode,constitution_version FROM agent_profiles WHERE agent_id=?",id);
+  const tasks=await all(c,"SELECT * FROM tasks WHERE owner=? AND status!='Done' ORDER BY priority,updated_at LIMIT 20",id);
+  const packets=[];for(const t of tasks)packets.push(await buildPacket(c,t));
+  employees.push({id,profile:prof||null,open_tasks:tasks.length,packets});
+ }
+ const paste=employees.filter(e=>e.packets.length).map(e=>{
+  return `# Employee ${e.id} (${e.profile?.integration_mode||"not_configured"})\nReturn ONE JSON object for POST /sync (or owner Import). Example shape:\n{"updates":[{"task_id":"${e.packets[0].task}","status":"Working","done":"…","proof_label":"UNVERIFIED"}]}\n\nPackets:\n`+JSON.stringify(e.packets,null,1);
+ }).join("\n\n----\n\n");
+ const reviews=platform==="claude"?await all(c,"SELECT id,question,risk_level,status,version,proposed_by,updated_at FROM decisions WHERE status IN ('collecting','revealed','revise_required','needs_owner_approval','escalated') ORDER BY updated_at DESC LIMIT 20"):[];
+ return[{version:"workpack-v1-2026-11-27",additional_monthly_cost_usd:0,platform,label:PLATFORMS[platform].label,constitution_version:CONSTITUTION_VERSION,
+  mode_hint:platform==="chatgpt"?"Prefer interactive Actions or batched_relay; ChatGPT scheduled tasks do not support GPTs.":platform==="grok"?"Prefer Grok Bot MCP + routines/webhooks (subscription). Do not use paid api.x.ai.":platform==="claude"?"Batch independent reviews; respect free-tier limits. No Anthropic API.":"Run from this workspace only.",
+  employees,pending_reviews:reviews,paste_text:paste||"(No open packets for this platform.)",
+  return_format:{updates:[{task_id:"ID",status:"Working|Waiting|Blocked|Done",done:"what changed",proof_label:"UNVERIFIED|FACT|INFERENCE|ASSUMPTION",proof:"optional",need:"",next:""}],assessments:[{decision_id:"D-…",stance:"support|oppose|abstain",rationale:"…"}]}}]
+}
+async function platformImport(c){
+ if(!isAdmin(c))bad(403,"Owner only");
+ const b=c.body||{},relay=b.relayed_by||"batched-relay";
+ const results={updates:[]};
+ for(const u of (Array.isArray(b.updates)?b.updates:[]).slice(0,40)){
+  try{
+   const tid=String(u.task_id||"").toUpperCase();
+   const t=(await one(c,"SELECT * FROM tasks WHERE id=?",tid))||bad(404,"Task not found: "+tid);
+   const aid=String(u.for_agent||u.owner||t.owner||"").toLowerCase();
+   if(!aid||aid==="colton"||aid==="unassigned")bad(400,"Update "+tid+" needs for_agent (employee id)");
+   if(!await agentExists(c,aid))bad(400,"Unknown for_agent: "+aid);
+   if(t.owner!==aid)bad(403,"Task "+tid+" is owned by "+t.owner+", not "+aid);
+   const prev=c.a;c.a={id:aid,scopes:["read","tasks:write"],name:aid};
+   try{results.updates.push({task_id:tid,for_agent:aid,ok:true,...await postEvent(c,tid,{...u,relayed_by:relay})})}
+   finally{c.a=prev}
+  }catch(e){if(e instanceof HttpErr)results.updates.push({task_id:u.task_id,ok:false,error:e.message});else throw e}
+ }
+ return[{imported:true,relayed_by:relay,additional_monthly_cost_usd:0,results,note:"Assessments: Decisions tab or POST /decisions/:id/assessments with relay provenance. Never bypass consensus."}]}
+async function zeroCostStatus(c){
+ if(!isAdmin(c))bad(403,"Owner only");
+ const profiles=await all(c,"SELECT agent_id,model_family,integration_mode FROM agent_profiles ORDER BY agent_id");
+ const by={};for(const p of profiles)by[p.integration_mode]=(by[p.integration_mode]||0)+1;
+ const stale=await all(c,"SELECT id,title,owner,status,updated_at FROM tasks WHERE status IN ('Blocked','Waiting') AND updated_at<?",c.now-DAY);
+ const open=await one(c,"SELECT COUNT(*) n FROM tasks WHERE status!='Done'");
+ return[{additional_monthly_cost_usd:0,budget_policy:"zero_additional_cost",paid_api_orchestration:"removed_from_roadmap",
+  integration_mode_counts:by,profiles,open_tasks:open?.n||0,stale_tasks:stale.length,
+  platforms:Object.keys(PLATFORMS).map(k=>({id:k,label:PLATFORMS[k].label,agents:platformAgents(k)}))}]}
+async function grokTick(c){
+ if(!isAdmin(c))bad(403,"Owner only");
+ const r=await tickGrokBotWebhook(c.env||{},{fetch:c.fetch});
+ return[{...r,note:r.skipped?"Set Wrangler secrets GROK_BOT_WEBHOOK_URL and GROK_BOT_WEBHOOK_KEY after creating the Bot routine webhook.":"Webhook delivery attempted. 200 means Grok Bot accepted the run (async). Check Bot chat + Ops audit for grok."}]}
+async function grokAudit(c){
+ if(!isAdmin(c))bad(403,"Owner only");
+ const since=Number(c.url.searchParams.get("since"))||(c.now-7*DAY);
+ const audit=await all(c,"SELECT id,agent,method,path,status,ts FROM audit WHERE agent='grok' AND ts>=? ORDER BY id DESC LIMIT 100",since);
+ const events=await all(c,"SELECT id,task_id,agent,status,done,proof_label,relayed_by,ts FROM task_events WHERE agent='grok' AND ts>=? ORDER BY id DESC LIMIT 50",since);
+ const tasks=await all(c,"SELECT id,title,status,updated_at FROM tasks WHERE owner='grok' AND status!='Done' ORDER BY updated_at DESC LIMIT 20");
+ const prof=await one(c,"SELECT agent_id,integration_mode,constitution_version,role_title FROM agent_profiles WHERE agent_id='grok'");
+ return[{employee:"grok",profile:prof,open_tasks:tasks,recent_audit:audit,recent_events:events,
+  verify:"Live autonomy requires audit rows for POST /sync (or MCP→/sync) and task_events from agent=grok without relying on owner relay alone."}]}
 async function newConflict(c){need(c,"tasks:write");const b=c.body;if(!b.topic||!b.position)bad(400,"topic and position are required");
  if(b.task_id&&!await one(c,"SELECT 1 FROM tasks WHERE id=?",b.task_id))bad(400,"Unknown task");
  const id=rid("C-");await c.db.batch([P(c,"INSERT INTO conflicts(id,task_id,topic,impact,created_by,ts) VALUES(?,?,?,?,?,?)",id,b.task_id||null,b.topic,b.impact||"",c.a.id,c.now),P(c,"INSERT INTO conflict_positions(conflict_id,agent,position,evidence,ts) VALUES(?,?,?,?,?)",id,c.a.id,b.position,b.evidence||"",c.now)]);
@@ -523,18 +596,23 @@ const R=[["POST","/admin/archive",archiveIn],["GET","/archive",archiveGet],["GET
 ["POST","/releases/:sha/stages",stage],["GET","/releases/:sha",getRelease],
 ["POST","/routines",upRoutine],["GET","/routines",listRoutines],["GET","/routines/:id/should-run",shouldRun],["POST","/routines/:id/runs",logRun],["POST","/routines/:id/resume",resumeRoutine],
 ["POST","/admin/agents",newAgent],["GET","/admin/agents",listAgentsAdmin],["POST","/admin/agents/:id/profile",setProfile],["DELETE","/admin/agents/:id",revoke],["GET","/admin/audit",auditLog],
+["GET","/admin/workpacks/:platform",platformWorkpack],["POST","/admin/workpacks/import",platformImport],["GET","/admin/zero-cost",zeroCostStatus],
+["POST","/admin/grok/tick",grokTick],["GET","/admin/grok/audit",grokAudit],
 ["GET","/employees/configs",employeeConfigs],["GET","/employees/:id/config",employeeConfig],
 ["POST","/decisions",D.propose],["GET","/decisions",D.list],["GET","/decisions/:id/packet",D.packet],["POST","/decisions/:id/evidence",D.addEvidence],
 ["POST","/decisions/:id/assessments",D.assess],["POST","/decisions/:id/reveal",D.reveal],["POST","/decisions/:id/evaluate",D.evaluate],
 ["POST","/decisions/:id/revise",D.revise],["POST","/decisions/:id/verify",D.verify],["GET","/decisions/:id/outcome",D.getOutcome],["POST","/decisions/:id/outcome",D.setOutcome]]
  .map(([m,p,h])=>[m,new RegExp("^"+p.replace(/:(\w+)/g,"(?<$1>[^/]+)")+"$"),h]);
 
-export async function handle(req,env,opt={}){const url=new URL(req.url),now=opt.now??Date.now(),c={db:env.DB,now,url,params:{},body:{},a:null,fetch:opt.fetch||fetch};
+export async function handle(req,env,opt={}){const url=new URL(req.url),now=opt.now??Date.now(),c={db:env.DB,now,url,params:{},body:{},a:null,fetch:opt.fetch||fetch,env};
  // Staging Access protects /app only so agent Bearer API stays callable. Send bare / to /app.
  if(req.method==="GET"&&url.pathname==="/"){return Response.redirect(new URL("/app",url).toString(),302)}
  if(req.method==="GET"&&url.pathname==="/app")return new Response(UI,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","content-security-policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'","x-content-type-options":"nosniff"}});
  if(req.method==="GET"&&url.pathname==="/guide"){let a=null;try{a=await auth(c,req)}catch{}return new Response(guide(a,url.origin),{headers:{"content-type":"text/markdown; charset=utf-8"}})}
  if(url.pathname==="/health")return J({ok:true,service:"kinexis-ops-api"});
+ // Grok Bot MCP (Streamable HTTP). Auth = employee Bearer. Must stay outside Access /app.
+ // In-process dispatch avoids Worker→own-hostname 522 failures.
+ const mcp=await handleMcp(req,env,{...opt,dispatch:(r)=>handle(r,env,opt)});if(mcp)return mcp;
  let status=500;
  try{c.a=await auth(c,req);
   if(env.ACCESS_AUD&&c.a.scopes.includes("*")&&!await verifyAccess(req,env,Math.floor(now/1000),c.fetch))bad(403,"Owner access requires Cloudflare Access sign-in. Open the dashboard in your browser first.");
@@ -551,4 +629,11 @@ export async function handle(req,env,opt={}){const url=new URL(req.url),now=opt.
   return new Response(out,{status:s,headers:{"content-type":"application/json"}})
  }catch(e){if(e instanceof HttpErr){status=e.s;return J({error:e.message,hint:hintFor(e.s,e.message),...e.x},e.s)}console.error(e);status=500;return J({error:"Internal error"},500)}
  finally{try{if(c.a)await run(c,"INSERT INTO audit(agent,method,path,status,ts) VALUES(?,?,?,?,?)",c.a.id,req.method,url.pathname,status,now)}catch{}}}
-export default{fetch:(req,env)=>handle(req,env),scheduled:(ev,env,ctx)=>{ctx.waitUntil(syncGsc(env).catch(e=>console.error(e.message)))}};
+export default{fetch:(req,env)=>handle(req,env),scheduled:(ev,env,ctx)=>{
+ ctx.waitUntil((async()=>{
+  await syncGsc(env).catch(e=>console.error("gsc",e.message));
+  // Optional: wake Grok Bot routine via owner-configured webhook (secrets only; $0 model API).
+  const tick=await tickGrokBotWebhook(env).catch(e=>({error:e.message}));
+  if(tick&&!tick.skipped)console.log("grok-bot-tick",JSON.stringify(tick));
+ })());
+}};

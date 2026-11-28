@@ -434,5 +434,38 @@ await t("adversarial: concurrent duplicate assessments — only one succeeds",as
  const body={stance:"support",rationale:"Concurrent independent rationale with enough length."};
  const[a,b]=await Promise.all([call(seo,"POST","/decisions/D-RACE-1/assessments",body),call(seo,"POST","/decisions/D-RACE-1/assessments",body)]);
  const codes=[a.s,b.s].sort();eq(codes[0],201);eq(codes[1],409)});
+await t("zero-cost workpacks: status, platform pack, bulk import as employee with relay",async()=>{
+ const z=(await call(OWNER,"GET","/admin/zero-cost")).b;
+ eq(z.additional_monthly_cost_usd,0);eq(z.budget_policy,"zero_additional_cost");eq(z.paid_api_orchestration,"removed_from_roadmap");
+ eq((await call(seo,"GET","/admin/zero-cost")).s,403);
+ await call(OWNER,"POST","/tasks",{id:"T003-WP-1",title:"Workpack synthetic",owner:"seo",force:true});
+ const wp=(await call(OWNER,"GET","/admin/workpacks/chatgpt")).b;
+ eq(wp.additional_monthly_cost_usd,0);eq(wp.platform,"chatgpt");
+ eq(wp.employees.some(e=>e.id==="seo"&&e.packets.some(p=>p.task==="T003-WP-1")),true);
+ eq(typeof wp.paste_text,"string");eq(wp.paste_text.includes("T003-WP-1"),true);
+ eq((await call(OWNER,"GET","/admin/workpacks/nope")).s,404);
+ const imp=await call(OWNER,"POST","/admin/workpacks/import",{updates:[{task_id:"T003-WP-1",for_agent:"seo",status:"Working",done:"Batched relay smoke",proof_label:"UNVERIFIED"}]});
+ eq(imp.s,200);eq(imp.b.results.updates[0].ok,true);eq(imp.b.relayed_by,"batched-relay");
+ const th=(await call(OWNER,"GET","/tasks/T003-WP-1")).b;
+ eq(th.status,"Working");eq(th.events[0].relayed_by,"batched-relay");eq(th.events[0].agent,"seo");
+ const grokWp=(await call(OWNER,"GET","/admin/workpacks/grok")).b;eq(grokWp.employees.every(e=>e.id==="grok"),true);
+ const claudeWp=(await call(OWNER,"GET","/admin/workpacks/claude")).b;eq(Array.isArray(claudeWp.pending_reviews),true)});
+await t("Grok MCP gateway: auth, tools, sync/packet/update audited as grok",async()=>{
+ const loop=async(input,init)=>{const req=input instanceof Request?input:new Request(input,init);return handle(req,env,{now:T,fetch:loop})};
+ const mcp=async(tok,body)=>{const r=await handle(new Request("https://x/mcp",{method:"POST",headers:{authorization:"Bearer "+tok,"content-type":"application/json",accept:"application/json, text/event-stream"},body:JSON.stringify(body)}),env,{now:T,fetch:loop});let b=null;try{b=await r.json()}catch{}return{s:r.status,b}};
+ eq((await mcp(null,{jsonrpc:"2.0",id:1,method:"initialize",params:{}})).s,401);
+ const init=await mcp(grok,{jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"t",version:"1"}}});
+ eq(init.s,200);eq(init.b.result.serverInfo.name,"kinexis-ops-mcp");
+ const tools=await mcp(grok,{jsonrpc:"2.0",id:2,method:"tools/list",params:{}});
+ eq(tools.b.result.tools.some(x=>x.name==="ops_sync"),true);
+ await call(OWNER,"POST","/tasks",{id:"T003-MCP-1",title:"MCP synthetic",owner:"grok",force:true});
+ const sync=await mcp(grok,{jsonrpc:"2.0",id:3,method:"tools/call",params:{name:"ops_sync",arguments:{}}});
+ eq(sync.s,200);eq(sync.b.result.isError,false);eq(sync.b.result.content[0].text.includes("T003-MCP-1"),true);
+ const upd=await mcp(grok,{jsonrpc:"2.0",id:4,method:"tools/call",params:{name:"ops_sync",arguments:{updates:[{task_id:"T003-MCP-1",status:"Working",done:"MCP unit path",proof_label:"UNVERIFIED"}]}}});
+ eq(upd.s,200);eq(upd.b.result.isError,false);
+ const th=(await call(OWNER,"GET","/tasks/T003-MCP-1")).b;eq(th.status,"Working");eq(th.events[0].agent,"grok");
+ const aud=(await call(OWNER,"GET","/admin/grok/audit")).b;eq(aud.employee,"grok");eq(aud.recent_events.some(e=>e.task_id==="T003-MCP-1"),true);
+ eq((await call(seo,"GET","/admin/grok/audit")).s,403);
+ const tick=(await call(OWNER,"POST","/admin/grok/tick")).b;eq(tick.skipped,true)});
 
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

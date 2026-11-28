@@ -68,5 +68,5 @@ Set Worker secrets (wrangler secret, never commit):
 - [ ] Staging Access blocks owner token without browser login
 - [ ] Backup restore verified (`npm run verify-backup`)
 - [ ] CRM dry-run preview reviewed
-- [ ] T-003 run per agent; modes set to `manual_relay` or `direct_verified`
+- [ ] T-003 run per agent; modes set per `docs/INTEGRATION_MODES.md` (`batched_relay` for ChatGPT Projects; `interactive_direct` when MCP/workspace proven)
 - [ ] Explicit owner approval for production deploy

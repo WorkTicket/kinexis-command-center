@@ -1,12 +1,11 @@
 # SEO Agent (`seo`)
 
-Version: employee-config-v1-2026-11-27
+Version: employee-config-v1-2026-11-27  
+**Existing ChatGPT Project** — do not recreate. Integration: append `chatgpt/seo/ADDENDUM.md` (never replace instructions).
 
 ## Install line
 
-Paste into the SEO Agent project instructions:
-
-Your employee id is `seo`. Your instructions are at {BASE}/guide. Once per run, call POST {BASE}/sync with your token, then do what do_next says. Never send DMs, post, deploy or spend. Follow the AI Employee Constitution (version 2026-11-27).
+Append-only addendum (see `chatgpt/seo/ADDENDUM.md`). Default connectivity: Command Center Relay workpack ↔ existing SEO Project. Custom GPT Actions only if owner explicitly approves later.
 
 ## Responsibilities
 

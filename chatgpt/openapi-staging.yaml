@@ -1,0 +1,139 @@
+openapi: 3.1.0
+info:
+  title: Kinexis Ops API (staging)
+  version: 1.0.0
+  description: |
+    Coordination API for one Kinexis employee. Never DM, deploy, or spend.
+    Scheduled ChatGPT tasks do NOT support GPTs — do not claim scheduled Actions autonomy.
+servers:
+  - url: https://ops-staging.kinexisdigital.com
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+paths:
+  /sync:
+    post:
+      operationId: syncRun
+      summary: ONE call per run — submit updates and get queue + do_next
+      x-openai-isConsequential: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                since: {type: integer}
+                updates:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      task_id: {type: string}
+                      status: {type: string, enum: [Ready, Working, Waiting, Blocked, Done]}
+                      done: {type: string}
+                      proof_label: {type: string, enum: [FACT, INFERENCE, ASSUMPTION, UNVERIFIED]}
+                      proof: {type: string}
+                      need: {type: string}
+                      next: {type: string}
+                messages:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      to: {type: string}
+                      task_id: {type: string}
+                      kind: {type: string}
+                      body: {type: string}
+                acks:
+                  type: array
+                  items: {type: string}
+      responses:
+        "200": {description: ok}
+  /me:
+    get:
+      operationId: getMe
+      summary: Confirm employee id and scopes
+      x-openai-isConsequential: false
+      responses:
+        "200": {description: ok}
+  /tasks/{id}/packet:
+    get:
+      operationId: getTaskPacket
+      summary: Compact brief for a task you own
+      x-openai-isConsequential: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200": {description: ok}
+  /facts:
+    get:
+      operationId: getFacts
+      summary: Authoritative business facts
+      x-openai-isConsequential: false
+      parameters:
+        - name: tag
+          in: query
+          schema: {type: string}
+      responses:
+        "200": {description: ok}
+  /approvals:
+    post:
+      operationId: requestApproval
+      summary: Request Colton approval (never self-approve)
+      x-openai-isConsequential: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, target]
+              properties:
+                type: {type: string, enum: [deploy, send, money, database, account, publish, other]}
+                target: {type: string}
+                command: {type: string}
+      responses:
+        "201": {description: pending}
+  /decisions/{id}/packet:
+    get:
+      operationId: getDecisionPacket
+      summary: Blind-safe decision brief for independent assessment
+      x-openai-isConsequential: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200": {description: ok}
+  /decisions/{id}/assessments:
+    post:
+      operationId: submitAssessment
+      summary: Submit YOUR independent assessment only
+      x-openai-isConsequential: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stance, rationale]
+              properties:
+                stance: {type: string, enum: [support, oppose, abstain]}
+                rationale: {type: string}
+                material_objection: {type: boolean}
+      responses:
+        "201": {description: recorded}

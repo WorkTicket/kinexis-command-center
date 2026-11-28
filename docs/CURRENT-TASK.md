@@ -1,27 +1,20 @@
 # Current task
 
 ## Goal
-Final connectivity phase — autonomous workforce link without daily manual relay.
+Ship process docs + ChatGPT Project pack to `main` so parallel agents can append addenda and run Relay T-003 at **+$0/mo**.
 
 ## Status
-Access path-scoped to `/app`; agent Bearer API open. Connectivity audit + orchestration design landed. Live platform T-003 still owner-driven.
+**2/17 activated** (`grok`, `cursor` = `interactive_direct`). ChatGPT Projects = addendum + **`batched_relay`** (no duplicate GPTs).
 
-## Done
-- Path-scope Access (`/app` only); `/` → `/app`; Bearer `/sync` verified
-- `docs/CONNECTIVITY_AUDIT.md`, `docs/ORCHESTRATION_DESIGN.md`, `docs/BOARD_RECOVERY.md`
-- Updated `T003_TEST_PLAN.md` (ChatGPT schedule≠GPT evidence)
-- Cost model under $25/mo assumptions
+## Done this session
+- Added required docs: `CODING-PLAYBOOK`, `REPO-MAP`, `FAILURE-LOG`, `LESSONS-LOG`, `ESTIMATE-LOG`, plus `INTEGRATION_MODES`
+- `chatgpt/ROSTER.md` + 14× `chatgpt/<id>/ADDENDUM.md`
+- T-003 / employee install docs recognize `batched_relay`
 
-## Next (owner)
-1. Interactive T-003: SEO Action → Grok MCP/Automation → Claude MCP → Sales/QA
-2. Attempt Grok/Claude **scheduled** autonomous runs
-3. Export full Google Doc board → archive (no activate)
-4. Approve/reject $25 orchestration API budget before any provider secrets
+## Owner next
+1. Pull/sync `main` after push  
+2. SEO Project: append `chatgpt/seo/ADDENDUM.md` → Relay T-003 `T003-SEO-20261128-UZ2W` (or fresh prepare)  
+3. Then Claude → QA → Sales → remaining Projects  
 
-## Blocked here
-- Live ChatGPT/Grok/Claude credential installs (cannot be done from Cursor alone)
-- Live consensus + 34 behavioral evals + business pilot until connectivity classes recorded
-- Production
-
-## Prod
-Blocked.
+## Budget / prod
+**$0.00** additional. Production blocked.

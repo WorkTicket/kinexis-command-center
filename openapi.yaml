@@ -89,3 +89,9 @@ paths:
     post: {operationId: proposeOpportunity, summary: Propose a growth idea for Colton (5 waiting at most per agent), requestBody: {content: {application/json: {schema: {type: object, required: [title, why], properties: {title: {type: string}, why: {type: string}, evidence: {type: string}, impact: {type: integer, minimum: 0, maximum: 4}}}}}}, responses: {"201": {description: proposed}}}
   /metrics:
     post: {operationId: recordMetric, summary: "Record a metric snapshot (needs metrics:write). gsc_ metrics must use finalized days.", requestBody: {content: {application/json: {schema: {type: object, required: [name, value, proof], properties: {name: {type: string, example: gsc_clicks}, value: {type: number}, unit: {type: string}, period_start: {type: string}, period_end: {type: string}, proof: {type: string}}}}}}, responses: {"201": {description: recorded}}}
+  /admin/zero-cost:
+    get: {operationId: zeroCostStatus, summary: "Owner only. Confirms additional_monthly_cost_usd is 0 and lists integration modes. Paid API orchestration is not on the roadmap.", responses: {"200": {description: ok}}}
+  /admin/workpacks/{platform}:
+    get: {operationId: getPlatformWorkpack, summary: "Owner only. Consolidated Mode C packets for grok|chatgpt|claude|cursor. One-click paste_text for batched relay.", parameters: [{name: platform, in: path, required: true, schema: {type: string}}], responses: {"200": {description: ok}}}
+  /admin/workpacks/import:
+    post: {operationId: importPlatformWorkpack, summary: "Owner only. Bulk import structured updates attributed to each task owner with relayed_by=batched-relay.", requestBody: {content: {application/json: {schema: {type: object, properties: {relayed_by: {type: string}, updates: {type: array, items: {type: object}}}}}}}, responses: {"200": {description: ok}}}
