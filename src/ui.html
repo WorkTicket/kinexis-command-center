@@ -115,7 +115,7 @@ var NAV=[
 ];
 var STAT=["Ready","Working","Waiting","Blocked","Done"];
 var PIPE_STAT=["NEW","CONTACTED","REPLIED","CALL_BOOKED","WON","LOST"];
-var PIPE_EXTRA=["NEEDS_REVIEW","QUALIFIED","DM_ELIGIBLE","INTERESTED","DO_NOT_CONTACT"];
+var PIPE_EXTRA=["NEEDS_REVIEW","QUALIFIED","DM_ELIGIBLE","DO_NOT_CONTACT"];
 var LEAD_SRC=["form","facebook_dm","daily_search","referral","partner","import","dashboard","other"];
 var APV_FILTERS=[["","All"],["deploy","Deploy"],["ad","Ads"],["outreach_draft","Outreach"],["pricing","Pricing"],["money","Money"],["other","Other"]];
 var PRESET={chatgpt:["read","tasks:write","approvals:request"],grok:["read","goals:write","metrics:write","leads:write","dm:log","tasks:write","approvals:request","releases:write","routines:write"],coding:["read","tasks:write","approvals:request","releases:write"]};
@@ -301,12 +301,15 @@ function vApprovals(){var inbox=S.inbox||{pending:[],decisions_needing_owner:[]}
  return h
 }
 
-function vPipeline(){var sf=(S.score&&S.score.sales_funnel)||{},h='<div class="hero"><h2>Lead pipeline</h2><p>Every lead in one list. Move status through the sales funnel. INTERESTED stays visible as a filter chip (ASSUMPTION: not its own funnel column).</p></div>';
- h+='<div class="kpis">'+PIPE_STAT.map(function(st){return kpi(st.replace(/_/g," "),String(sf[st]!=null?sf[st]:(S.leads.filter(function(l){return l.status===st||(st==="NEW"&&l.status==="NEEDS_REVIEW")}).length)))}).join("")+"</div>";
+function vPipeline(){var sf=(S.score&&S.score.sales_funnel)||{},h='<div class="hero"><h2>Lead pipeline</h2><p>Every lead in one list. INTERESTED is a chip under Replied — not its own column — and still counts in the Replied funnel total.</p></div>';
+ h+='<div class="kpis">'+PIPE_STAT.map(function(st){return kpi(st.replace(/_/g," "),String(sf[st]!=null?sf[st]:(S.leads.filter(function(l){return l.status===st||(st==="NEW"&&l.status==="NEEDS_REVIEW")||(st==="REPLIED"&&l.status==="INTERESTED")}).length)))}).join("")+"</div>";
  h+='<div class="chips"><button class="b'+(!S.pipeStatus?" on":"")+'" data-a="pipestat" data-id="">All</button>'+PIPE_STAT.concat(PIPE_EXTRA).map(function(st){return'<button class="b'+(S.pipeStatus===st?" on":"")+'" data-a="pipestat" data-id="'+st+'">'+st.replace(/_/g," ")+"</button>"}).join("")+"</div>";
+ if(S.pipeStatus==="REPLIED"||S.pipeStatus==="INTERESTED"||!S.pipeStatus){var intN=(sf.interested_chip!=null?sf.interested_chip:S.leads.filter(function(l){return l.status==="INTERESTED"}).length);
+  h+='<div class="chips" style="margin-top:-6px"><span class="sm mut" style="align-self:center">Under Replied:</span><button class="b'+(S.pipeStatus==="INTERESTED"?" on":"")+'" data-a="pipestat" data-id="INTERESTED">Interested'+(intN?" · "+intN:"")+"</button></div>";
+ }
  h+='<div class="row" style="margin-bottom:10px"><input class="g" data-keep="pipeQ" id="pipeq" placeholder="Search name, city, email…" value="'+E(S.pipeQ)+'"><select data-keep="pipeSource" id="pipesrc" style="width:auto"><option value="">Any source</option>'+LEAD_SRC.map(function(s){return'<option value="'+s+'"'+(S.pipeSource===s?" selected":"")+">"+s+"</option>"}).join("")+"</select></div>";
- if(S.leadOpen&&S.leadDetail){var L=S.leadDetail;h+='<div class="card" style="border-color:#93c5fd"><div class="row"><b class="g">'+E(L.name)+'</b><button class="b" data-a="closelead">Close</button></div><div class="sm mono mut">'+E(L.id)+' · '+E(L.status)+' · source '+(E(L.source)||"none")+"</div>";
-  h+='<div class="row" style="margin-top:10px"><div class="g"><label>Status</label><select id="lst">'+opts(PIPE_STAT.concat(PIPE_EXTRA),L.status)+'</select></div><div class="g"><label>Source</label><select id="lsr">'+opts(LEAD_SRC,L.source||"other")+'</select></div><div class="g"><label>Note</label><input id="lnote" placeholder="Optional note"></div></div>';
+ if(S.leadOpen&&S.leadDetail){var L=S.leadDetail;h+='<div class="card" style="border-color:#93c5fd"><div class="row"><b class="g">'+E(L.name)+'</b>'+(L.status==="INTERESTED"?'<span class="tag ok">Interested</span>':"")+'<button class="b" data-a="closelead">Close</button></div><div class="sm mono mut">'+E(L.id)+' · '+E(L.status)+' · source '+(E(L.source)||"none")+"</div>";
+  h+='<div class="row" style="margin-top:10px"><div class="g"><label>Status</label><select id="lst">'+opts(PIPE_STAT.concat(["INTERESTED"],PIPE_EXTRA),L.status)+'</select></div><div class="g"><label>Source</label><select id="lsr">'+opts(LEAD_SRC,L.source||"other")+'</select></div><div class="g"><label>Note</label><input id="lnote" placeholder="Optional note"></div></div>';
   h+='<div class="row" style="margin-top:8px"><button class="b p" data-a="savelead" data-id="'+E(L.id)+'">Save</button><button class="b o" data-a="bookcall" data-id="'+E(L.id)+'">Mark call booked</button></div>';
   if(L.phone||L.email||L.page_url)h+='<div class="sm" style="margin-top:8px">'+(L.phone?E(L.phone)+" · ":"")+(L.email?E(L.email)+" · ":"")+(L.page_url?'<a href="'+link(L.page_url)+'" target="_blank" rel="noopener">Page</a>':"")+"</div>";
   if(L.draft)h+='<div class="sec">Draft</div><div class="sm mono">'+E(L.draft)+"</div>";
@@ -314,13 +317,15 @@ function vPipeline(){var sf=(S.score&&S.score.sales_funnel)||{},h='<div class="h
  }
  var leads=S.leads.filter(function(l){
   if(S.pipeStatus==="NEW"){if(l.status!=="NEW"&&l.status!=="NEEDS_REVIEW")return false}
+  else if(S.pipeStatus==="REPLIED"){if(l.status!=="REPLIED"&&l.status!=="INTERESTED")return false}
   else if(S.pipeStatus&&l.status!==S.pipeStatus)return false;
   if(S.pipeSource&&l.source!==S.pipeSource)return false;
   if(S.pipeQ){var q=S.pipeQ.toLowerCase();if((l.name+" "+(l.city||"")+" "+(l.email||"")+" "+(l.source||"")).toLowerCase().indexOf(q)<0)return false}
   return true;
  });
  h+='<div class="card sc"><table><tr><th>Lead</th><th>Status</th><th>Source</th><th></th></tr>'+(leads.length?leads.map(function(l){
-  return'<tr class="click" data-a="openlead" data-id="'+E(l.id)+'"><td><b>'+E(l.name)+'</b><div class="sm mut">'+E(l.city||"")+" "+E(l.state||"")+'</div></td><td><span class="tag">'+E(l.status)+'</span></td><td>'+E(l.source||"—")+'</td><td><button class="b" data-a="openlead" data-id="'+E(l.id)+'">Open</button></td></tr>';
+  var stLabel=l.status==="INTERESTED"?'<span class="tag">REPLIED</span> <span class="tag ok">Interested</span>':'<span class="tag">'+E(l.status)+"</span>";
+  return'<tr class="click" data-a="openlead" data-id="'+E(l.id)+'"><td><b>'+E(l.name)+'</b><div class="sm mut">'+E(l.city||"")+" "+E(l.state||"")+'</div></td><td>'+stLabel+'</td><td>'+E(l.source||"—")+'</td><td><button class="b" data-a="openlead" data-id="'+E(l.id)+'">Open</button></td></tr>';
  }).join(""):'<tr><td colspan="4" class="mut">No leads match.</td></tr>')+"</table></div>";
  h+='<details class="adv"><summary>Add a pipeline lead</summary><div class="row"><div class="g"><label>Name</label><input id="pn"></div><div class="g"><label>Source</label><select id="ps">'+opts(LEAD_SRC,"daily_search")+'</select></div><div class="g"><label>City, ST</label><input id="pc" placeholder="Omaha, NE"></div><div class="g"><label>Status</label><select id="pst">'+opts(["NEW","CONTACTED","REPLIED","CALL_BOOKED","DM_ELIGIBLE"],"NEW")+'</select></div></div><div class="row" style="margin-top:8px"><button class="b p" data-a="addlead">Add lead</button></div></details>';
  return h

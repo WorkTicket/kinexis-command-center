@@ -114,6 +114,9 @@ async function pipeline(c){need(c,"read");const n=async(sql,...a)=>(await one(c,
  for(const r of by_status)if(Object.hasOwn(sales,r.status))sales[r.status]=r.n;
  // NEEDS_REVIEW counts toward the New queue (ASSUMPTION until Colton decides otherwise)
  sales.NEW=(sales.NEW||0)+(by_status.find(r=>r.status==="NEEDS_REVIEW")?.n||0);
+ // INTERESTED is a chip under Replied, not its own funnel column (Colton 2026-11-28)
+ sales.REPLIED=(sales.REPLIED||0)+(by_status.find(r=>r.status==="INTERESTED")?.n||0);
+ sales.interested_chip=by_status.find(r=>r.status==="INTERESTED")?.n||0;
  const by_source=await all(c,"SELECT COALESCE(NULLIF(source,''),'(none)') source,COUNT(*) n FROM leads GROUP BY 1 ORDER BY n DESC");
  return[{as_of:new Date(c.now).toISOString(),timezone:"America/Bogota",sales_funnel:sales,leads_by_status:by_status,by_source,
   totals:{leads:await n("SELECT COUNT(*) n FROM leads"),call_booked:await n("SELECT COUNT(*) n FROM leads WHERE status='CALL_BOOKED'")}}]}
