@@ -10,7 +10,11 @@ const SCOPES=["read","goals:write","metrics:write","leads:write","dm:log","tasks
 const STATUSES=["Ready","Working","Waiting","Blocked","Done"];
 const VERDICTS=["PASS","FAIL","NOT VERIFIED"];
 const LABELS=["FACT","INFERENCE","ASSUMPTION","UNVERIFIED"];
-const LEAD_STATUS=["NEW","NEEDS_REVIEW","QUALIFIED","DM_ELIGIBLE","CONTACTED","REPLIED","INTERESTED","WON","LOST","DO_NOT_CONTACT"];
+const LEAD_STATUS=["NEW","NEEDS_REVIEW","QUALIFIED","DM_ELIGIBLE","CONTACTED","REPLIED","INTERESTED","CALL_BOOKED","WON","LOST","DO_NOT_CONTACT"];
+const SALES_FUNNEL=["NEW","CONTACTED","REPLIED","CALL_BOOKED","WON","LOST"];
+const LEAD_SOURCES=["form","facebook_dm","daily_search","referral","partner","import","dashboard","other"];
+const APPROVAL_TYPES=["deploy","send","money","database","account","publish","ad","outreach_draft","pricing","other"];
+const DAILY_METRIC_NAMES=["gsc_clicks","ga4_form_leads","fb_reach","fb_followers","mrr","calls_booked"];
 const RATE=240,LEASE=4*36e5,MAX_ROUNDS=3,CAP=5,GAP_MIN=40,FU_DAYS=4,FRESH_DAYS=60,DAY=864e5,DEPLOY_CMD="npm run deploy:worker";
 const STAGES=["local_verified","pushed","approved","deployed","live_verified"];
 class HttpErr extends Error{constructor(s,m,x){super(m);this.s=s;this.x=x||{}}}
@@ -77,8 +81,45 @@ async function rollbackImport(c){if(!isAdmin(c))bad(403,"Owner only");const bt=c
  const n=(await one(c,"SELECT COUNT(*) n FROM leads WHERE import_batch=? AND id NOT IN (SELECT lead_id FROM dm_events)",bt)).n;
  await c.db.batch([P(c,"DELETE FROM dnc WHERE reason=?","import:"+bt),P(c,"DELETE FROM leads WHERE import_batch=? AND id NOT IN (SELECT lead_id FROM dm_events)",bt)]);
  return[{batch:bt,deleted:n,kept_because_dm_history:kept.map(x=>x.id)}]}
-async function listLeads(c){need(c,"read");const s=c.url.searchParams.get("status");
- return[await all(c,s?"SELECT * FROM leads WHERE status=? ORDER BY created_at":"SELECT * FROM leads ORDER BY created_at",...(s?[s]:[]))]}
+async function listLeads(c){need(c,"read");const u=c.url.searchParams,w=[],a=[];
+ const st=u.get("status"),src=u.get("source"),q=(u.get("q")||"").trim().toLowerCase();
+ if(st){if(!LEAD_STATUS.includes(st))bad(400,"Unknown status");w.push("status=?");a.push(st)}
+ if(src){w.push("source=?");a.push(src)}
+ if(q){w.push("(lower(name) LIKE ? OR lower(IFNULL(city,'')) LIKE ? OR lower(IFNULL(email,'')) LIKE ?)");a.push("%"+q+"%","%"+q+"%","%"+q+"%")}
+ const lim=Math.min(500,Math.max(1,Number(u.get("limit"))||200));
+ return[await all(c,"SELECT * FROM leads"+(w.length?" WHERE "+w.join(" AND "):"")+" ORDER BY updated_at DESC LIMIT "+lim,...a)]}
+async function getLeadDetail(c){need(c,"read");const l=await getLead(c,c.params.id);
+ return[{...l,events:await all(c,"SELECT id,type,text,note,by,ts FROM dm_events WHERE lead_id=? ORDER BY id DESC LIMIT 50",l.id)}]}
+async function patchLead(c){need(c,"leads:write");const l=await getLead(c,c.params.id),b=c.body||{};
+ const st=b.status!==undefined?b.status:l.status,src=b.source!==undefined?String(b.source||""):l.source;
+ if(b.status!==undefined&&!LEAD_STATUS.includes(st))bad(400,"status must be one of "+LEAD_STATUS.join(", "));
+ if(b.source!==undefined&&src&&!LEAD_SOURCES.includes(src)&&src.length>40)bad(400,"source too long");
+ if(b.source!==undefined&&src&&!LEAD_SOURCES.includes(src)&&!/^[a-z0-9_]{2,40}$/.test(src))bad(400,"source must be one of "+LEAD_SOURCES.join(", ")+" or a short slug");
+ const note=String(b.note||"").trim();
+ const batch=[P(c,"UPDATE leads SET status=?,source=?,updated_at=? WHERE id=?",st,src||"",c.now,l.id)];
+ if(st!==l.status)batch.push(dmEvent(c,l.id,"status",null,note||("status → "+st)));
+ else if(note)batch.push(dmEvent(c,l.id,"note",null,note));
+ if(st==="CALL_BOOKED"&&l.status!=="CALL_BOOKED")batch.push(dmEvent(c,l.id,"call_booked",null,note||"call booked"));
+ if(st==="DO_NOT_CONTACT")batch.push(P(c,"INSERT OR IGNORE INTO dnc(name_key,page_url,reason,ts) VALUES(?,?,?,?)",l.name_key,l.page_url||"",note||"status DO_NOT_CONTACT",c.now));
+ await c.db.batch(batch);return[{id:l.id,status:st,source:src||""}]}
+async function ingestLead(c){need(c,"leads:write");const b=c.body||{};if(!b.name&&!b.email)bad(400,"name or email is required");
+ const dedupe=String(b.dedupe_key||(b.email?nrm(b.email)+"|"+bogDay(c.now):nrm(b.name)+"|"+bogDay(c.now)));
+ const prior=await one(c,"SELECT id,status FROM leads WHERE flags LIKE ?",'%"dedupe_key":"'+dedupe.replace(/"/g,'\\"')+'"%');
+ if(prior)return[{id:prior.id,status:prior.status,deduped:true}];
+ const flags={...(b.flags||{}),dedupe_key:dedupe,inquiry_type:b.inquiry_type||"form"};
+ return createLead({...c,body:{...b,status:b.status||"NEW",source:b.source||"form",flags}})}
+async function pipeline(c){need(c,"read");const n=async(sql,...a)=>(await one(c,sql,...a)).n;
+ const by_status=await all(c,"SELECT status,COUNT(*) n FROM leads GROUP BY status");
+ const sales={};for(const s of SALES_FUNNEL)sales[s]=0;
+ for(const r of by_status)if(Object.hasOwn(sales,r.status))sales[r.status]=r.n;
+ // NEEDS_REVIEW counts toward the New queue (ASSUMPTION until Colton decides otherwise)
+ sales.NEW=(sales.NEW||0)+(by_status.find(r=>r.status==="NEEDS_REVIEW")?.n||0);
+ // INTERESTED is a chip under Replied, not its own funnel column (Colton 2026-11-28)
+ sales.REPLIED=(sales.REPLIED||0)+(by_status.find(r=>r.status==="INTERESTED")?.n||0);
+ sales.interested_chip=by_status.find(r=>r.status==="INTERESTED")?.n||0;
+ const by_source=await all(c,"SELECT COALESCE(NULLIF(source,''),'(none)') source,COUNT(*) n FROM leads GROUP BY 1 ORDER BY n DESC");
+ return[{as_of:new Date(c.now).toISOString(),timezone:"America/Bogota",sales_funnel:sales,leads_by_status:by_status,by_source,
+  totals:{leads:await n("SELECT COUNT(*) n FROM leads"),call_booked:await n("SELECT COUNT(*) n FROM leads WHERE status='CALL_BOOKED'")}}]}
 async function putDraft(c){need(c,"leads:write");const l=await getLead(c,c.params.id),t=String(c.body.text||""),w=lint(t);
  await run(c,"UPDATE leads SET draft=?,updated_at=? WHERE id=?",t,c.now,l.id);return[{id:l.id,lint:w,ok:!w.length}]}
 async function dmToday(c){need(c,"read");const rows=await all(c,"SELECT * FROM leads WHERE status IN ('DM_ELIGIBLE','QUALIFIED') ORDER BY created_at");
@@ -103,10 +144,10 @@ async function dmSent(c){need(c,"dm:log");const l=await getLead(c,c.params.id),f
   l.id,text,c.a.id,c.now,dayStart(c.now),CAP,c.now-GAP_MIN*6e4,l.id);
  if(!changes(r)){const h2=await isHalted(c);if(h2.on)bad(423,"All DMs are halted",h2);const k=await caps(c);if(k.left<1)bad(429,"Daily cap reached",k);if(k.wait_min>0)bad(429,"Wait for the 40-minute spacing",k);bad(409,"Lead is no longer eligible")}
  await run(c,"UPDATE leads SET status='CONTACTED',updated_at=? WHERE id=?",c.now,l.id);return[{id:l.id,status:"CONTACTED",caps:await caps(c)}]}
-const OUT={replied:"REPLIED",interested:"INTERESTED",not_interested:"DO_NOT_CONTACT",no_reply:"LOST",preview_sent:null,won:"WON",lost:"LOST"};
+const OUT={replied:"REPLIED",interested:"INTERESTED",not_interested:"DO_NOT_CONTACT",no_reply:"LOST",preview_sent:null,call_booked:"CALL_BOOKED",won:"WON",lost:"LOST"};
 async function outcome(c){need(c,"dm:log");const l=await getLead(c,c.params.id),o=c.body.outcome;
  if(!Object.hasOwn(OUT,o))bad(400,"outcome must be one of "+Object.keys(OUT).join(", "));
- if(["NEW","NEEDS_REVIEW","QUALIFIED","DM_ELIGIBLE"].includes(l.status))bad(409,"No DM has been logged for this lead yet");
+ if(["NEW","NEEDS_REVIEW","QUALIFIED","DM_ELIGIBLE"].includes(l.status)&&o!=="call_booked")bad(409,"No DM has been logged for this lead yet");
  const st=[dmEvent(c,l.id,o,null,c.body.note)];
  if(OUT[o])st.push(setLead(c,l.id,OUT[o]));
  if(o==="not_interested")st.push(P(c,"INSERT OR IGNORE INTO dnc(name_key,page_url,reason,ts) VALUES(?,?,?,?)",l.name_key,l.page_url,c.body.note||"asked to stop",c.now));
@@ -198,13 +239,25 @@ async function myQueue(c){need(c,"read");await reclaim(c);const id=c.a.id,since=
 // ---- approvals and releases
 async function reqApproval(c){need(c,"approvals:request");const b=c.body;
  if(!b.type||!b.target)bad(400,"type and exact target are required");
+ if(!APPROVAL_TYPES.includes(b.type))bad(400,"type must be one of "+APPROVAL_TYPES.join(", "));
  if(b.type==="deploy"){if(b.command!==DEPLOY_CMD)bad(422,`Deploys must use exactly "${DEPLOY_CMD}". "npm run deploy" and "search:notify" are never allowed.`);
   if(!/\b[0-9a-f]{40}\b/.test(b.target))bad(422,"A deploy approval must name the full 40-character SHA")}
+ if(b.type==="outreach_draft"&&!String(b.target).trim())bad(422,"outreach_draft needs the exact draft text (or lead id + draft) as target");
+ if(b.type==="pricing"&&!String(b.target).trim())bad(422,"pricing needs the exact price or decision id as target");
+ if(b.type==="ad"&&!String(b.target).trim())bad(422,"ad needs the exact change summary as target");
  const id=rid("A-");await run(c,"INSERT INTO approvals(id,type,target,command,status,requested_by,ts) VALUES(?,?,?,?,?,?,?)",id,b.type,b.target,b.command||null,"pending",c.a.id,c.now);return[{id,status:"pending"},201]}
 async function decide(c){need(c,"approvals:decide");const d=c.body.decision;if(!["approved","denied"].includes(d))bad(400,"decision must be approved or denied");
  const a=(await one(c,"SELECT * FROM approvals WHERE id=?",c.params.id))||bad(404,"Approval not found");if(a.status!=="pending")bad(409,"Already "+a.status);
  await run(c,"UPDATE approvals SET status=?,decided_by=?,decided_at=? WHERE id=?",d,c.a.id,c.now,a.id);return[{id:a.id,status:d}]}
-async function listAppr(c){need(c,"read");const s=c.url.searchParams.get("status");return[await all(c,s?"SELECT * FROM approvals WHERE status=? ORDER BY ts DESC":"SELECT * FROM approvals ORDER BY ts DESC LIMIT 100",...(s?[s]:[]))]}
+async function listAppr(c){need(c,"read");const u=c.url.searchParams,s=u.get("status"),ty=u.get("type");
+ if(s&&ty)return[await all(c,"SELECT * FROM approvals WHERE status=? AND type=? ORDER BY ts DESC LIMIT 100",s,ty)];
+ if(s)return[await all(c,"SELECT * FROM approvals WHERE status=? ORDER BY ts DESC LIMIT 100",s)];
+ if(ty)return[await all(c,"SELECT * FROM approvals WHERE type=? ORDER BY ts DESC LIMIT 100",ty)];
+ return[await all(c,"SELECT * FROM approvals ORDER BY ts DESC LIMIT 100")]}
+async function approvalInbox(c){need(c,"read");
+ const pending=await all(c,"SELECT id,type,target,command,requested_by,ts FROM approvals WHERE status='pending' ORDER BY ts");
+ const decisions=await all(c,"SELECT id,question,proposal,kind,risk_level,status,approval_id,proposed_by,updated_at FROM decisions WHERE status IN ('needs_owner_approval','escalated') ORDER BY updated_at DESC LIMIT 50");
+ return[{pending,decisions_needing_owner:decisions,types:APPROVAL_TYPES}]}
 async function consume(c,id,target){const a=(await one(c,"SELECT * FROM approvals WHERE id=?",id))||bad(404,"Approval not found");
  if(a.requested_by!==c.a.id&&!isAdmin(c))bad(403,"Only the requester can use this approval");
  if(a.status!=="approved")bad(409,"Approval is "+a.status);if(a.consumed)bad(409,"Approval was already used");
@@ -244,14 +297,82 @@ async function resumeRoutine(c){if(!isAdmin(c))bad(403,"Only the owner can resum
 async function listRoutines(c){need(c,"read");return[await all(c,"SELECT * FROM routines")]}
 
 // ---- scorecard, admin
+async function dailyScorecardRows(c,days=30){
+ const out=[],today=bogDay(c.now);
+ const mrrFact=await one(c,"SELECT value,verified,source FROM fact_versions WHERE key='mrr' ORDER BY id DESC LIMIT 1");
+ const mrrHist=await all(c,"SELECT value,verified,ts FROM fact_versions WHERE key='mrr' ORDER BY id DESC LIMIT 10");
+ const vals=[...new Set(mrrHist.map(x=>String(x.value)))];
+ const mrr_conflict=vals.length>1?{label:"UNVERIFIED",note:"Multiple MRR fact values on record ("+vals.join(" vs ")+"). Do not pick a winner until Colton reconciles.",values:vals}:null;
+ const gsc28=await one(c,"SELECT name,value,period_start,period_end,proof,ts FROM metrics WHERE name IN ('gsc_clicks_28d','gsc_clicks') ORDER BY id DESC LIMIT 1");
+ for(let i=0;i<days;i++){
+  const day=bogDay(c.now-i*DAY),start=dayStart(Date.parse(day+"T12:00:00Z")),end=start+DAY;
+  const row={day,timezone:"America/Bogota",gsc_clicks:null,ga4_form_leads:null,fb_reach:null,fb_followers:null,mrr:null,calls_booked:null,labels:{}};
+  for(const name of DAILY_METRIC_NAMES){
+   const m=await one(c,"SELECT value,proof,by,ts FROM metrics WHERE name=? AND period_start=? AND period_end=? ORDER BY id DESC LIMIT 1",name,day,day);
+   if(m)row[name]=m.value;else row.labels[name]="not measured";
+  }
+  // Prefer CRM-derived calls booked for the Bogota day when status moved to CALL_BOOKED
+  const booked=await one(c,"SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type IN ('call_booked') AND ts>=? AND ts<?",start,end);
+  if(booked.n){row.calls_booked=booked.n;delete row.labels.calls_booked}
+  else{
+   const bookedLead=await one(c,"SELECT COUNT(*) n FROM leads WHERE status='CALL_BOOKED' AND updated_at>=? AND updated_at<?",start,end);
+   if(bookedLead.n){row.calls_booked=bookedLead.n;delete row.labels.calls_booked}
+  }
+  if(row.mrr==null&&mrrFact&&day===today){row.mrr=Number(mrrFact.value);row.labels.mrr=mrrFact.verified?"FACT":"UNVERIFIED (fact_versions)"}
+  if(row.gsc_clicks==null&&gsc28&&day===today){row.gsc_clicks_28d_context={value:gsc28.value,name:gsc28.name,period_end:gsc28.period_end,label:"rolling-28d context only"};row.labels.gsc_clicks="not measured (showing rolling-28d context)"}
+  out.push(row);
+ }
+ return{daily:out,mrr_fact:mrrFact||null,mrr_conflict,gsc_rolling:gsc28||null}
+}
 async function scorecard(c){need(c,"read");const n=async(sql)=>(await one(c,sql)).n;
  const sent=await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type='sent'");
- return[{as_of:new Date(c.now).toISOString(),leads_by_status:await all(c,"SELECT status,COUNT(*) n FROM leads GROUP BY status"),
-  funnel:{dms_sent:sent,replies:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type IN ('replied','interested','not_interested','preview_sent','won')"),
-   positive:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type IN ('interested','preview_sent','won')"),previews_sent:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type='preview_sent'"),won:await n("SELECT COUNT(*) n FROM leads WHERE status='WON'"),do_not_contact:await n("SELECT COUNT(*) n FROM dnc")},
+ const days=Math.min(60,Math.max(7,Number(c.url.searchParams.get("days"))||30));
+ const dailyBlock=await dailyScorecardRows(c,days);
+ const pipe=(await pipeline(c))[0];
+ return[{as_of:new Date(c.now).toISOString(),timezone:"America/Bogota",leads_by_status:await all(c,"SELECT status,COUNT(*) n FROM leads GROUP BY status"),
+  sales_funnel:pipe.sales_funnel,
+  outreach_funnel:{dms_sent:sent,replies:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type IN ('replied','interested','not_interested','preview_sent','won','call_booked')"),
+  positive:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type IN ('interested','preview_sent','won')"),previews_sent:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type='preview_sent'"),won:await n("SELECT COUNT(*) n FROM leads WHERE status='WON'"),do_not_contact:await n("SELECT COUNT(*) n FROM dnc")},
+  // Back-compat alias for existing clients/tests
+  funnel:{dms_sent:sent,replies:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type IN ('replied','interested','not_interested','preview_sent','won','call_booked')"),
+  positive:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type IN ('interested','preview_sent','won')"),previews_sent:await n("SELECT COUNT(DISTINCT lead_id) n FROM dm_events WHERE type='preview_sent'"),won:await n("SELECT COUNT(*) n FROM leads WHERE status='WON'"),do_not_contact:await n("SELECT COUNT(*) n FROM dnc")},
   note:sent<50?"Counts only. Size volume after the first 50 DMs.":"Do not read a rate trend until 25+ per message variant.",
   open_tasks:await all(c,"SELECT owner,COUNT(*) n FROM tasks WHERE status!='Done' GROUP BY owner"),pending_approvals:await n("SELECT COUNT(*) n FROM approvals WHERE status='pending'"),
-  paused_routines:await all(c,"SELECT id,paused_reason FROM routines WHERE enabled=0"),lead_supply:await leadSupply(c),mrr:(await one(c,"SELECT value,verified FROM fact_versions WHERE key='mrr' ORDER BY id DESC LIMIT 1"))||null,metrics:(await listMetrics(c))[0],caps:await caps(c),halted:await isHalted(c)}]}
+  paused_routines:await all(c,"SELECT id,paused_reason FROM routines WHERE enabled=0"),lead_supply:await leadSupply(c),mrr:(await one(c,"SELECT value,verified FROM fact_versions WHERE key='mrr' ORDER BY id DESC LIMIT 1"))||null,
+  mrr_conflict:dailyBlock.mrr_conflict,daily:dailyBlock.daily,gsc_rolling:dailyBlock.gsc_rolling,
+  metrics:(await listMetrics(c))[0],caps:await caps(c),halted:await isHalted(c)}]}
+async function fridayScorecard(c){need(c,"read");if(!isAdmin(c))bad(403,"Owner only");
+ const sc=(await scorecard(c))[0],weekStart=bogDay(c.now-6*DAY),weekEnd=bogDay(c.now);
+ const lines=[
+  "# Friday scorecard ("+weekStart+" → "+weekEnd+", America/Bogota)",
+  "",
+  "## Sales / CRM",
+  "- Contacts sent (DM): "+sc.outreach_funnel.dms_sent,
+  "- Replies: "+sc.outreach_funnel.replies,
+  "- Calls booked (pipeline status): "+(sc.sales_funnel.CALL_BOOKED??0),
+  "- Held / qualified: not measured",
+  "- Pilots / projects won: "+sc.outreach_funnel.won,
+  "- No-sale reasons: not measured",
+  "",
+  "## Revenue",
+  "- Contracted MRR (fact): "+(sc.mrr?("$"+sc.mrr.value+(sc.mrr.verified?"":" · UNVERIFIED")):"not measured"),
+  "- Cash collected: not measured",
+  sc.mrr_conflict?"- MRR conflict: "+sc.mrr_conflict.note:"",
+  "",
+  "## Web / SEO",
+  "- Web clicks (daily gsc_clicks today): "+(sc.daily[0]?.gsc_clicks??"not measured"),
+  "- Rolling GSC context: "+(sc.gsc_rolling?(sc.gsc_rolling.name+"="+sc.gsc_rolling.value):"not measured"),
+  "- US nonbrand impressions: not measured",
+  "- Qualified organic leads: not measured",
+  "",
+  "## Ops",
+  "- Tracking defects open: not measured",
+  "- Delivery hours / margin: not measured",
+  "- Pending approvals: "+sc.pending_approvals,
+  "",
+  "_Blank lines mean not measured — never estimated._"
+ ].filter(x=>x!==undefined);
+ return[{format:"markdown",week_start:weekStart,week_end:weekEnd,markdown:lines.join("\n"),scorecard:sc}]}
 async function newAgent(c){if(!isAdmin(c))bad(403,"Owner only");const b=c.body;if(!/^[a-z0-9_-]{2,30}$/.test(b.id||""))bad(400,"id must be lowercase letters, digits, - or _");
  if(await one(c,"SELECT 1 FROM agents WHERE id=?",b.id))bad(409,"Agent already exists");
  const role=roleById(b.id);const sc=b.scopes||role?.scopes||["read"];if(!sc.every(s=>SCOPES.includes(s)||s==="*"))bad(400,"Unknown scope. Valid: "+SCOPES.join(", "));
@@ -589,8 +710,8 @@ async function deleteLead(c){if(!isAdmin(c))bad(403,"Owner only");const id=c.par
  return[{deleted:id,note:"The do-not-contact list is kept on purpose so the business is never contacted again."}]}
 const me=async c=>[{id:c.a.id,name:c.a.name,scopes:c.a.scopes}];
 
-const R=[["POST","/admin/archive",archiveIn],["GET","/archive",archiveGet],["GET","/admin/export",exportAll],["DELETE","/admin/leads/:id",deleteLead],["GET","/tasks/open",listOpen],["GET","/facts",listFacts],["POST","/facts",setFact],["POST","/tasks/:id/claim",claim],["POST","/tasks/:id/renew",leaseOp],["POST","/tasks/:id/release",leaseOp],["GET","/tasks/:id/packet",packet],["POST","/conflicts",newConflict],["GET","/conflicts",listConflicts],["POST","/conflicts/:id/respond",respondConflict],["POST","/conflicts/:id/resolve",resolveConflict],["POST","/experiments",newExp],["GET","/experiments",listExp],["POST","/experiments/:id/result",expResult],["POST","/opportunities",newOpp],["GET","/opportunities",listOpp],["POST","/opportunities/:id/decide",decideOpp],["POST","/metrics",addMetric],["GET","/metrics",listMetrics],["POST","/admin/imports/:batch/rollback",rollbackImport],["GET","/me",me],["POST","/sync",sync],["GET","/summary",summary],["POST","/goals",newGoal],["GET","/goals",listGoals],["POST","/goals/:id/progress",goalProgress],["POST","/messages",sendMsg],["GET","/messages",inbox],["POST","/tasks/:id/reassign",reassign],["GET","/queue",myQueue],["GET","/scorecard",scorecard],
-["POST","/leads",createLead],["GET","/leads",listLeads],["PUT","/leads/:id/draft",putDraft],["GET","/dm/today",dmToday],["POST","/leads/:id/dm/sent",dmSent],["POST","/leads/:id/outcome",outcome],["POST","/leads/:id/followup",followup],["POST","/halt",halt],["POST","/halt/resume",resume],
+const R=[["POST","/admin/archive",archiveIn],["GET","/archive",archiveGet],["GET","/admin/export",exportAll],["DELETE","/admin/leads/:id",deleteLead],["GET","/tasks/open",listOpen],["GET","/facts",listFacts],["POST","/facts",setFact],["POST","/tasks/:id/claim",claim],["POST","/tasks/:id/renew",leaseOp],["POST","/tasks/:id/release",leaseOp],["GET","/tasks/:id/packet",packet],["POST","/conflicts",newConflict],["GET","/conflicts",listConflicts],["POST","/conflicts/:id/respond",respondConflict],["POST","/conflicts/:id/resolve",resolveConflict],["POST","/experiments",newExp],["GET","/experiments",listExp],["POST","/experiments/:id/result",expResult],["POST","/opportunities",newOpp],["GET","/opportunities",listOpp],["POST","/opportunities/:id/decide",decideOpp],["POST","/metrics",addMetric],["GET","/metrics",listMetrics],["POST","/admin/imports/:batch/rollback",rollbackImport],["GET","/me",me],["POST","/sync",sync],["GET","/summary",summary],["POST","/goals",newGoal],["GET","/goals",listGoals],["POST","/goals/:id/progress",goalProgress],["POST","/messages",sendMsg],["GET","/messages",inbox],["POST","/tasks/:id/reassign",reassign],["GET","/queue",myQueue],["GET","/scorecard/friday",fridayScorecard],["GET","/scorecard",scorecard],["GET","/pipeline",pipeline],["GET","/approvals/inbox",approvalInbox],
+["POST","/leads/ingest",ingestLead],["POST","/leads",createLead],["GET","/leads",listLeads],["GET","/leads/:id",getLeadDetail],["PATCH","/leads/:id",patchLead],["PUT","/leads/:id/draft",putDraft],["GET","/dm/today",dmToday],["POST","/leads/:id/dm/sent",dmSent],["POST","/leads/:id/outcome",outcome],["POST","/leads/:id/followup",followup],["POST","/halt",halt],["POST","/halt/resume",resume],
 ["POST","/tasks",createTask],["GET","/tasks",listTasks],["GET","/tasks/:id",getTask],["POST","/tasks/:id/events",taskEvent],["POST","/tasks/:id/handoff",handoff],["POST","/tasks/:id/ack",ack],["POST","/board/line",boardLine],
 ["POST","/approvals",reqApproval],["GET","/approvals",listAppr],["POST","/approvals/:id/decide",decide],["POST","/approvals/:id/use",useAppr],
 ["POST","/releases/:sha/stages",stage],["GET","/releases/:sha",getRelease],
