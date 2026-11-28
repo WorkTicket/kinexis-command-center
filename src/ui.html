@@ -103,11 +103,13 @@ details.adv summary{cursor:pointer;font-weight:700}
 <script>
 var NAV=[
   ["home","Home","Start here — things that need you"],
+  ["dmq","DM Queue","One draft at a time · 40-minute gap"],
   ["approvals","Approvals","Approve or decline anything that needs you"],
   ["pipeline","Pipeline","Every lead, one funnel, with source"],
   ["scorecard","Scorecard","Day-by-day numbers — no manual pulls"],
-  ["work","Work","Tasks your AI team is handling"],
-  ["outreach","Outreach","Facebook DM drafts and send log"],
+  ["work","Work","Tasks + proof · flag Working > 48h"],
+  ["content","Content","Drafts and reels with your approval"],
+  ["outreach","Outreach","Lead lists and outcomes"],
   ["people","People","Who is connected and who is not"],
   ["relay","ChatGPT Relay","Copy a packet, paste the reply"],
   ["goals","Goals","Revenue, SEO, and social targets"],
@@ -120,8 +122,8 @@ var LEAD_SRC=["form","facebook_dm","daily_search","referral","partner","import",
 var APV_FILTERS=[["","All"],["deploy","Deploy"],["ad","Ads"],["outreach_draft","Outreach"],["pricing","Pricing"],["money","Money"],["other","Other"]];
 var PRESET={chatgpt:["read","tasks:write","approvals:request"],grok:["read","goals:write","metrics:write","leads:write","dm:log","tasks:write","approvals:request","releases:write","routines:write"],coding:["read","tasks:write","approvals:request","releases:write"]};
 var PLATS=[["chatgpt","ChatGPT Projects"],["grok","Grok Bot"],["claude","Claude"],["cursor","Cursor"]];
-var S={tab:"home",tok:null,sum:null,dm:null,leads:[],open:null,th:null,leadOpen:null,leadDetail:null,score:null,inbox:null,newtok:null,dec:null,zc:null,wp:null,wpPlat:"chatgpt",
-  audit:[],approvals:[],exps:[],admin:null,grokA:null,q:"",filterOwner:"",filterStatus:"",pipeStatus:"",pipeSource:"",pipeQ:"",apvFilter:"",moreSub:"decisions",lastLoad:0,auto:true};
+var S={tab:"home",tok:null,sum:null,dm:null,dmq:null,leads:[],open:null,th:null,leadOpen:null,leadDetail:null,score:null,inbox:null,content:[],connectors:null,newtok:null,dec:null,zc:null,wp:null,wpPlat:"chatgpt",
+  audit:[],approvals:[],exps:[],admin:null,grokA:null,q:"",filterOwner:"",filterStatus:"",pipeStatus:"",pipeSource:"",pipeQ:"",apvFilter:"",contentFilter:"",moreSub:"decisions",lastLoad:0,auto:true,dmTick:null};
 
 var $=function(s){return document.querySelector(s)};
 function E(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
@@ -152,9 +154,12 @@ function statusInfo(id,active){
 }
 function modeOptions(){return[["not_configured","Not connected"],["batched_relay","Uses Relay"],["interactive_direct","Connected (direct)"],["scheduled_autonomous","Connected (scheduled)"],["configured","Almost ready"],["verified","Verified"],["disabled","Disabled"],["degraded","Needs attention"]]}
 function seenClass(ts){if(!ts)return"dead";var age=Date.now()-ts;return age<36e5?"live":age<864e5?"stale":"dead"}
-function needCount(s){return s.needs_colton.tasks.length+s.needs_colton.approvals.length+s.conflicts.length+s.opps.length+s.experiments_due.length+(s.decisions||[]).filter(function(d){return/needs_owner|escalated|blocked|revise/.test(d.status)}).length}
-function healthCount(s){var h=s.health||{};return(h.stale_routines||[]).length+(h.stuck_tasks||[]).length+(h.expired_leases||[]).length+s.stale.length}
+function needCount(s){return s.needs_colton.tasks.length+s.needs_colton.approvals.length+s.conflicts.length+s.opps.length+s.experiments_due.length+(s.stale_working||[]).length+(s.content_pending||[]).length+(s.decisions||[]).filter(function(d){return/needs_owner|escalated|blocked|revise/.test(d.status)}).length}
+function healthCount(s){var h=s.health||{};return(h.stale_routines||[]).length+(h.stuck_tasks||[]).length+(h.working_over_48h||[]).length+(h.expired_leases||[]).length+s.stale.length+(s.stale_working||[]).length}
 function kpi(l,v){return'<div class="kpi"><div class="l">'+l+'</div><div class="v">'+v+"</div></div>"}
+function isWorkingStale(t){return t&&t.status==="Working"&&t.updated_at&&(Date.now()-t.updated_at)>=48*36e5}
+function fmtWait(ms){if(ms<=0)return"ready now";var s=Math.ceil(ms/1000),m=Math.floor(s/60),r=s%60;return m+":"+String(r).padStart(2,"0")}
+function latestProof(events){if(!events)return null;for(var i=0;i<events.length;i++){if(events[i].proof)return events[i]}return null}
 
 async function api(m,p,b){var h={authorization:"Bearer "+S.tok};if(b!==undefined)h["content-type"]="application/json";if(m!=="GET")h["idempotency-key"]=crypto.randomUUID();
  var r=await fetch(p,{method:m,headers:h,body:b!==undefined?JSON.stringify(b):undefined});var j={};try{j=await r.json()}catch(e){}
@@ -166,8 +171,8 @@ function typing(){var a=document.activeElement;return a&&/INPUT|TEXTAREA|SELECT/
 
 async function load(){if(!S.tok)return;
  try{
-  var base=await Promise.all([api("GET","/summary"),api("GET","/dm/today"),api("GET","/leads"),api("GET","/admin/zero-cost"),api("GET","/approvals?status=pending"),api("GET","/experiments"),api("GET","/admin/audit"),api("GET","/scorecard?days=30"),api("GET","/approvals/inbox")]);
-  S.sum=base[0];S.dm=base[1];S.leads=base[2];S.zc=base[3];S.approvals=base[4]||[];S.exps=base[5]||[];S.audit=base[6]||[];S.score=base[7];S.inbox=base[8];
+  var base=await Promise.all([api("GET","/summary"),api("GET","/dm/today"),api("GET","/leads"),api("GET","/admin/zero-cost"),api("GET","/approvals?status=pending"),api("GET","/experiments"),api("GET","/admin/audit"),api("GET","/scorecard?days=30"),api("GET","/approvals/inbox"),api("GET","/dm/queue"),api("GET","/content"),api("GET","/connectors")]);
+  S.sum=base[0];S.dm=base[1];S.leads=base[2];S.zc=base[3];S.approvals=base[4]||[];S.exps=base[5]||[];S.audit=base[6]||[];S.score=base[7];S.inbox=base[8];S.dmq=base[9];S.content=base[10]||[];S.connectors=base[11];
   if(S.open)S.th=await api("GET","/tasks/"+encodeURIComponent(S.open));
   if(S.leadOpen){try{S.leadDetail=await api("GET","/leads/"+encodeURIComponent(S.leadOpen))}catch(e){S.leadDetail=null}}
   if(S.tab==="more"&&S.moreSub==="grok"){try{S.grokA=await api("GET","/admin/grok/audit")}catch(e){S.grokA=null}}
@@ -181,18 +186,24 @@ function render(){if(!S.sum)return;var s=S.sum,item=NAV.find(function(t){return 
  $("#budgetpill").textContent="Extra AI cost: $0 / mo";
  $("#livepill").innerHTML=(S.auto?"Updating every 30s":"Paused")+" · "+ago(S.lastLoad);
  $("#hb").innerHTML=s.halted.on?'<span class="pill er">Paused everything</span>':'<button class="b d" data-a="halt">Emergency stop</button>';
- $("#nav").innerHTML='<div class="grp">Daily</div>'+NAV.slice(0,6).map(navBtn).join("")+'<div class="grp">Advanced</div>'+NAV.slice(6).map(navBtn).join("");
+ $("#nav").innerHTML='<div class="grp">Daily</div>'+NAV.slice(0,8).map(navBtn).join("")+'<div class="grp">Advanced</div>'+NAV.slice(8).map(navBtn).join("");
  var halt=s.halted.on?'<div class="halt"><b>Everything is paused.</b> '+E(s.halted.reason||"")+' <button class="b" data-a="resume">Resume</button></div>':"";
- $("#main").innerHTML=halt+({home:vHome,approvals:vApprovals,pipeline:vPipeline,scorecard:vScorecard,work:vWork,people:vPeople,relay:vRelay,outreach:vOutreach,goals:vGoals,more:vMore})[S.tab]();
+ $("#main").innerHTML=halt+({home:vHome,dmq:vDmq,approvals:vApprovals,pipeline:vPipeline,scorecard:vScorecard,work:vWork,content:vContent,people:vPeople,relay:vRelay,outreach:vOutreach,goals:vGoals,more:vMore})[S.tab]();
+ if(S.tab==="dmq")startDmTick();else stopDmTick();
 }
 function navBtn(t){
   var n=0,s=S.sum;
-  if(t[0]==="home")n=needCount(s)+(S.dm.ready||[]).length;
-  if(t[0]==="approvals")n=(S.inbox&&S.inbox.pending?S.inbox.pending.length:s.needs_colton.approvals.length)+((S.inbox&&S.inbox.decisions_needing_owner)||[]).length;
+  if(t[0]==="home")n=needCount(s)+(S.dm.ready||[]).length+(s.stale_working||[]).length;
+  if(t[0]==="dmq")n=(S.dmq&&S.dmq.ready_count)||(S.dm.ready||[]).length;
+  if(t[0]==="approvals")n=(S.inbox&&S.inbox.pending?S.inbox.pending.length:s.needs_colton.approvals.length)+((S.inbox&&S.inbox.decisions_needing_owner)||[]).length+(s.content_pending||[]).length;
+  if(t[0]==="work")n=(s.stale_working||[]).length;
+  if(t[0]==="content")n=(s.content_pending||[]).length;
   if(t[0]==="outreach")n=(S.dm.ready||[]).length+(S.dm.followups_due||[]).length;
   if(t[0]==="more")n=(s.decisions||[]).filter(function(d){return/needs_owner|escalated/.test(d.status)}).length;
   return'<button data-t="'+t[0]+'" class="'+(t[0]===S.tab?"on":"")+'"><span>'+t[1]+'</span>'+(n?'<span class="badge">'+n+"</span>":"")+"</button>";
 }
+function stopDmTick(){if(S.dmTick){clearInterval(S.dmTick);S.dmTick=null}}
+function startDmTick(){stopDmTick();S.dmTick=setInterval(function(){var el=document.getElementById("dmcountdown");if(!el||!S.dmq)return;var left=(S.dmq.next_eligible_at||0)-Date.now();el.textContent=fmtWait(left);var btn=document.getElementById("dmsentbtn");if(btn)btn.disabled=!!(S.sum.halted.on||(S.dmq.caps&&S.dmq.caps.left<1)||left>0)},1000)}
 function cell(v,label){if(v==null||v==="")return'<span class="mut">not measured</span>';return E(String(v))+(label?' <span class="sm mut">'+E(label)+"</span>":"")}
 function apvTypeLabel(t){return({deploy:"Deploy",ad:"Ad change",outreach_draft:"Outreach draft",pricing:"Pricing",money:"Money",send:"Send",database:"Database",account:"Account",publish:"Publish",other:"Other"})[t]||t}
 
@@ -214,25 +225,45 @@ function vHome(){var s=S.sum,d=S.dm,n=s.needs_colton,h="",items=0;
   if(!h.includes("Important decisions"))h+='<div class="sec">Important decisions</div>';
   h+='<div class="card click" data-a="opendec" data-id="'+E(d.id)+'"><b>'+E(d.question)+'</b> <span class="tag '+(d.status==="escalated"||d.status==="blocked"?"er":"wn")+'">'+E(d.status.replace(/_/g," "))+'</span><div class="sm mut" style="margin-top:4px">Risk '+E(d.risk_level)+' · open for review</div></div>'});
 
- h+='<div class="sec">Messages to send today</div>';
- h+='<div class="help">You send DMs yourself. The team only prepares drafts. '+d.caps.left+" of "+d.caps.cap+" left today"+(d.caps.wait_min?" · wait "+d.caps.wait_min+" min":"")+".</div>";
- if(d.ready.length){d.ready.forEach(function(l){items++;
-  h+='<div class="card okl"><b>'+E(l.name)+'</b> <span class="sm mut">'+E(l.city)+' · <a href="'+link(l.page_url)+'" target="_blank" rel="noopener">Page</a></span><textarea data-f="draft" data-id="'+E(l.id)+'">'+E(l.draft)+'</textarea><div class="row" style="margin-top:8px"><button class="b" data-a="copy" data-id="'+E(l.id)+'">Copy text</button><button class="b p" data-a="sent" data-id="'+E(l.id)+'"'+(s.halted.on||d.caps.left<1||d.caps.wait_min?" disabled":"")+'>I sent it</button></div></div>'})}
- if(d.needs_draft.length){h+='<div class="sec">Drafts that still need work</div>';d.needs_draft.forEach(function(l){
-  h+='<div class="card"><b>'+E(l.name)+'</b><textarea data-f="draft" data-id="'+E(l.id)+'">'+E(l.draft||"")+"</textarea>"+(l.lint&&l.lint.length?'<div class="sm" style="color:var(--warn)">'+l.lint.map(E).join("<br>")+"</div>":"")+'<div class="row" style="margin-top:8px"><button class="b p" data-a="savedraft" data-id="'+E(l.id)+'">Save draft</button></div></div>'})}
+ if((s.stale_working||[]).length){h+='<div class="sec">Working over 48 hours</div>';s.stale_working.slice(0,8).forEach(function(t){items++;
+  h+='<div class="card click warnl" data-a="open" data-id="'+E(t.id)+'"><b>'+E(t.title)+'</b><div class="sm mut">'+E(agentName(t.owner))+' · Working · last update '+ago(t.updated_at)+"</div></div>"})}
+ if((s.content_pending||[]).length){h+='<div class="sec">Content awaiting approval</div>';s.content_pending.slice(0,5).forEach(function(c){items++;
+  h+='<div class="card need click" data-a="gotab" data-id="content"><b>'+E(c.title)+'</b><div class="sm mut">'+E(c.platform)+' · '+E(c.kind)+(c.scheduled_for?" · "+E(c.scheduled_for):"")+"</div></div>"})}
+
+ h+='<div class="sec">DM queue</div>';
+ h+='<div class="help">One draft at a time with a 40-minute gap. <button class="b" data-a="gotab" data-id="dmq">Open DM Queue</button> · '+d.caps.left+" of "+d.caps.cap+" left today"+(d.caps.wait_min?" · wait "+d.caps.wait_min+" min":"")+".</div>";
+ if(d.ready.length){items++;var l=d.ready[0];
+  h+='<div class="card okl"><b>Next: '+E(l.name)+'</b> <span class="sm mut">'+E(l.city)+' · '+d.ready.length+' ready</span><div class="row" style="margin-top:8px"><button class="b p" data-a="gotab" data-id="dmq">Send from queue</button></div></div>'}
  if(d.followups_due.length){h+='<div class="sec">Follow-ups due</div>';d.followups_due.forEach(function(l){items++;
   h+='<div class="card row"><b class="g">'+E(l.name)+'</b><button class="b p" data-a="fu" data-id="'+E(l.id)+'">Follow-up sent</button></div>'})}
- if(!d.ready.length&&!d.needs_draft.length&&!d.followups_due.length)h+='<div class="empty">No outreach waiting. Add leads under Outreach when you want more.</div>';
+ if(!d.ready.length&&!d.followups_due.length)h+='<div class="empty">No DMs waiting. Add leads under Pipeline or Outreach.</div>';
 
- if(s.stale.length){h+='<div class="sec">Stuck for over a day</div>';s.stale.slice(0,8).forEach(function(t){
+ if(s.stale.length){h+='<div class="sec">Stuck for over a day (Blocked / Waiting)</div>';s.stale.slice(0,8).forEach(function(t){
   h+='<div class="card click warnl" data-a="open" data-id="'+E(t.id)+'"><b>'+E(t.title)+'</b><div class="sm mut">'+E(agentName(t.owner))+' · '+E(t.status)+' · '+ago(t.updated_at)+"</div></div>"})}
 
- if(!items&&!s.stale.length)h='<div class="hero"><h2>You are caught up</h2><p>Nothing is waiting on you. Check People for connection status, or Goals for progress toward $50k / SEO / social.</p></div>'+h;
+ if(!items&&!s.stale.length&&!(s.stale_working||[]).length)h='<div class="hero"><h2>You are caught up</h2><p>Nothing is waiting on you. Check People for connection status, or Goals for progress toward $50k / SEO / social.</p></div>'+h;
+ return h
+}
+
+function vDmq(){var q=S.dmq||{ready_count:0,caps:{left:0,cap:5,wait_min:0},current:null,remaining:[]},cur=q.current,left=(q.next_eligible_at||0)-Date.now();
+ var h='<div class="hero"><h2>DM send queue</h2><p>You send. The board shows one draft, enforces the 40-minute gap, then advances when you tap Sent.</p></div>';
+ h+='<div class="kpis">'+kpi("Ready",String(q.ready_count||0))+kpi("Left today",String((q.caps&&q.caps.left)!=null?q.caps.left:"—"))+kpi("Gap",String(q.gap_min||40)+" min")+kpi("Timer",'<span id="dmcountdown">'+fmtWait(left)+"</span>")+"</div>";
+ if(q.halted&&q.halted.on)h+='<div class="halt"><b>Halted.</b> Resume from Home before sending.</div>';
+ if(!cur){h+='<div class="empty">Queue empty. Fix drafts under Outreach or add DM-eligible leads.</div>';
+  if((q.needs_draft||[]).length){h+='<div class="sec">Need a clean draft first</div>';q.needs_draft.slice(0,5).forEach(function(l){
+   h+='<div class="card"><b>'+E(l.name)+'</b><textarea data-f="draft" data-id="'+E(l.id)+'">'+E(l.draft||"")+"</textarea>"+(l.lint&&l.lint.length?'<div class="sm" style="color:var(--warn)">'+l.lint.map(E).join("<br>")+"</div>":"")+'<div class="row" style="margin-top:8px"><button class="b p" data-a="savedraft" data-id="'+E(l.id)+'">Save draft</button></div></div>'})}
+  return h}
+ h+='<div class="help">Showing 1 of '+q.ready_count+(q.remaining&&q.remaining.length?" · next up: "+E(q.remaining[0].name):"")+"</div>";
+ h+='<div class="card okl apv-card"><div class="row"><b class="g">'+E(cur.name)+'</b><span class="sm mut">'+E(cur.city||"")+' · <a href="'+link(cur.page_url)+'" target="_blank" rel="noopener">Page</a></span></div>';
+ h+='<textarea data-f="draft" data-id="'+E(cur.id)+'" id="dmqdraft">'+E(cur.draft||"")+"</textarea>";
+ h+='<div class="row" style="margin-top:10px"><button class="b" data-a="copy" data-id="'+E(cur.id)+'">Copy text</button><button class="b p" id="dmsentbtn" data-a="queuesent" data-id="'+E(cur.id)+'"'+(S.sum.halted.on||(q.caps&&q.caps.left<1)||left>0?" disabled":"")+'>Sent</button></div></div>';
+ if(q.remaining&&q.remaining.length){h+='<div class="sec">Up next</div><div class="card sc"><table>'+q.remaining.slice(0,8).map(function(l,i){return"<tr><td>"+(i+2)+"</td><td><b>"+E(l.name)+"</b></td><td class=\"mut\">"+E(l.city||"")+"</td></tr>"}).join("")+"</table></div>"}
  return h
 }
 
 function vWork(){var s=S.sum,h="";
- h+='<div class="help">This is the work board. Tap a task to read history, reassign, or paste a result.</div>';
+ h+='<div class="help">Done requires proof (link, commit SHA, or file URL). Working with no update for 48 hours is flagged automatically.</div>';
+ if((s.stale_working||[]).length){h+='<div class="card warnl"><b>'+s.stale_working.length+' task(s) Working over 48 hours</b><div class="sm mut" style="margin-top:6px">Flag only — status does not auto-change.</div></div>'}
  h+='<div class="card"><b>Create a task</b><div class="row"><div class="g"><label>Short ID</label><input id="nid" placeholder="KX-SEO-010"></div><div class="g"><label>What needs doing</label><input id="nti" placeholder="Title"></div><div class="g"><label>Assign to</label><select id="now">'+agentIds().map(function(id){return'<option value="'+E(id)+'">'+E(agentName(id))+"</option>"}).join("")+'</select></div><div class="g"><label>Goal</label><select id="ngo"><option value="">none</option>'+s.goals.map(function(g){return'<option value="'+E(g.id)+'">'+E(g.title)+"</option>"}).join("")+'</select></div></div><div class="row" style="margin-top:10px"><button class="b p" data-a="newtask">Create task</button></div></div>';
  h+='<div class="row" style="margin-bottom:10px"><input id="bq" class="g" placeholder="Search tasks…" value="'+E(S.q)+'" data-keep="q"><select id="bo" data-keep="filterOwner" style="width:auto"><option value="">Everyone</option>'+agentIds().map(function(id){return'<option value="'+E(id)+'"'+(S.filterOwner===id?" selected":"")+">"+E(agentName(id))+"</option>"}).join("")+'</select></div>';
  if(S.open&&S.th)h+=vThread();
@@ -241,14 +272,33 @@ function vWork(){var s=S.sum,h="";
  var owners=["unassigned"].concat(agentIds()).filter(function(o){return by[o]&&by[o].length});
  if(!owners.length)return h+'<div class="empty">No open tasks match.</div>';
  h+='<div class="cols">'+owners.map(function(o){var ts=by[o];
-  return'<div><div class="row" style="margin-bottom:8px"><b class="g">'+(o==="unassigned"?"Unassigned":E(agentName(o)))+'</b><span class="tag">'+ts.length+"</span></div>"+ts.map(function(t){return'<div class="card click" data-a="open" data-id="'+E(t.id)+'"><b>'+E(t.title)+'</b><div class="sm mut" style="margin-top:4px">'+E(t.status)+(t.awaiting_colton?" · needs you":"")+"</div></div>"}).join("")+"</div>"
+  return'<div><div class="row" style="margin-bottom:8px"><b class="g">'+(o==="unassigned"?"Unassigned":E(agentName(o)))+'</b><span class="tag">'+ts.length+"</span></div>"+ts.map(function(t){var stale=isWorkingStale(t);return'<div class="card click'+(stale?" warnl":"")+'" data-a="open" data-id="'+E(t.id)+'"><b>'+E(t.title)+'</b><div class="sm mut" style="margin-top:4px">'+E(t.status)+(t.awaiting_colton?" · needs you":"")+(stale?' <span class="tag wn">48h+</span>':"")+"</div></div>"}).join("")+"</div>"
  }).join("")+"</div>";
  return h
 }
-function vThread(){var t=S.th,h='<div class="card" style="border-color:#93c5fd"><div class="row"><b class="g">'+E(t.title)+'</b><span class="tag">'+E(agentName(t.owner))+'</span><span class="tag">'+E(t.status)+'</span><button class="b" data-a="close">Close</button></div><div class="sm mono mut">'+E(t.id)+"</div>";
- h+='<div class="sec">History</div><div class="sc"><table><tr><th>When</th><th>Who</th><th>Update</th></tr>'+t.events.map(function(e){return"<tr><td>"+ago(e.ts)+"</td><td>"+E(agentName(e.agent))+"</td><td>"+E(e.status||"")+" "+E(e.done||"")+(e.need?'<div class="sm" style="color:var(--warn)">Needs: '+E(e.need)+"</div>":"")+"</td></tr>"}).join("")+"</table></div>";
- h+='<div class="sec">Post an update</div><div class="row"><div class="g"><label>Status</label><select id="us">'+opts(STAT,t.status)+'</select></div><div class="g"><label>Proof type</label><select id="ul">'+opts(["UNVERIFIED","FACT","INFERENCE","ASSUMPTION"])+'</select></div><div class="g"><label>Needs you?</label><select id="ua"><option value="0">no</option><option value="1"'+(t.awaiting_colton?" selected":"")+'>yes</option></select></div></div><div class="row"><div class="g"><label>What changed</label><input id="ud"></div><div class="g"><label>Proof link</label><input id="up"></div><div class="g"><label>Next step</label><input id="un"></div></div><div class="row" style="margin-top:8px"><button class="b p" data-a="upd">Save update</button></div>';
+function vThread(){var t=S.th,proof=latestProof(t.events),h='<div class="card" style="border-color:#93c5fd"><div class="row"><b class="g">'+E(t.title)+'</b><span class="tag">'+E(agentName(t.owner))+'</span><span class="tag'+(isWorkingStale(t)?" wn":"")+'">'+E(t.status)+'</span>'+(proof?'<span class="tag ok">Proof</span>':"")+'<button class="b" data-a="close">Close</button></div><div class="sm mono mut">'+E(t.id)+(isWorkingStale(t)?" · Working > 48h":"")+"</div>";
+ if(proof)h+='<div class="help" style="margin-top:10px">Latest proof ('+E(proof.proof_label||"")+'): '+(/^https:\/\//.test(proof.proof)?'<a href="'+link(proof.proof)+'" target="_blank" rel="noopener">'+E(proof.proof)+"</a>":'<span class="mono">'+E(proof.proof)+"</span>")+"</div>";
+ h+='<div class="sec">History</div><div class="sc"><table><tr><th>When</th><th>Who</th><th>Update</th><th>Proof</th></tr>'+t.events.map(function(e){return"<tr><td>"+ago(e.ts)+"</td><td>"+E(agentName(e.agent))+"</td><td>"+E(e.status||"")+" "+E(e.done||"")+(e.need?'<div class="sm" style="color:var(--warn)">Needs: '+E(e.need)+"</div>":"")+'</td><td class="mono sm">'+(e.proof?E(e.proof):"—")+"</td></tr>"}).join("")+"</table></div>";
+ h+='<div class="sec">Post an update</div><div class="row"><div class="g"><label>Status</label><select id="us">'+opts(STAT,t.status)+'</select></div><div class="g"><label>Proof type</label><select id="ul">'+opts(["UNVERIFIED","FACT","INFERENCE","ASSUMPTION"])+'</select></div><div class="g"><label>Needs you?</label><select id="ua"><option value="0">no</option><option value="1"'+(t.awaiting_colton?" selected":"")+'>yes</option></select></div></div><div class="row"><div class="g"><label>What changed</label><input id="ud"></div><div class="g"><label>Proof (required for Done)</label><input id="up" placeholder="https://… or 40-char SHA"></div><div class="g"><label>Next step</label><input id="un"></div></div><div class="row" style="margin-top:8px"><button class="b p" data-a="upd">Save update</button></div>';
  h+='<div class="sec">Reassign or import a reply</div><div class="row"><select id="ra" style="width:auto">'+agentIds().map(function(id){return'<option value="'+E(id)+'"'+(t.owner===id?" selected":"")+">"+E(agentName(id))+"</option>"}).join("")+'</select><button class="b" data-a="reassign">Reassign</button><button class="b" data-a="copypacket">Copy packet</button></div><label>Paste JSON reply</label><textarea id="relay" placeholder=\'{"updates":[...]}\'></textarea><div class="row" style="margin-top:8px"><button class="b p" data-a="importres">Import reply</button></div></div>';
+ return h
+}
+
+function vContent(){var rows=S.content||[],filt=S.contentFilter||"",list=filt?rows.filter(function(c){return c.status===filt}):rows;
+ var h='<div class="hero"><h2>Content calendar</h2><p>Drafted posts and reels with approval status — no more living in folders.</p></div>';
+ h+='<div class="chips"><button class="b'+(!filt?" on":"")+'" data-a="cfilt" data-id="">All</button>'+["draft","pending_approval","approved","declined","published"].map(function(s){return'<button class="b'+(filt===s?" on":"")+'" data-a="cfilt" data-id="'+s+'">'+s.replace(/_/g," ")+"</button>"}).join("")+"</div>";
+ h+='<div class="card"><b>New slot</b><div class="row"><div class="g"><label>Title</label><input id="ct"></div><div class="g"><label>Platform</label><select id="cp">'+opts(["facebook","instagram","linkedin","youtube","other"],"facebook")+'</select></div><div class="g"><label>Kind</label><select id="ck">'+opts(["post","reel","story","carousel","other"],"post")+'</select></div><div class="g"><label>Scheduled</label><input id="cs" placeholder="YYYY-MM-DD"></div></div><label>Draft body</label><textarea id="cb"></textarea><div class="row" style="margin-top:8px"><button class="b p" data-a="addcontent">Save draft</button></div></div>';
+ if(!list.length)h+='<div class="empty">No content slots yet.</div>';
+ list.forEach(function(c){
+  h+='<div class="card"><div class="row"><b class="g">'+E(c.title)+'</b><span class="tag">'+E(c.platform)+'</span><span class="tag">'+E(c.kind)+'</span><span class="tag '+(c.status==="approved"||c.status==="published"?"ok":c.status==="declined"?"er":"wn")+'">'+E(c.status.replace(/_/g," "))+'</span></div>';
+  if(c.scheduled_for)h+='<div class="sm mut">Scheduled '+E(c.scheduled_for)+"</div>";
+  if(c.body)h+='<div class="sm" style="margin-top:8px;white-space:pre-wrap">'+E(c.body.slice(0,400))+(c.body.length>400?"…":"")+"</div>";
+  h+='<div class="row" style="margin-top:10px">';
+  if(c.status==="draft")h+='<button class="b p" data-a="csubmit" data-id="'+E(c.id)+'">Submit for approval</button>';
+  if(c.status==="pending_approval")h+='<button class="b p" data-a="capprove" data-id="'+E(c.id)+'">Approve</button><button class="b d" data-a="cdecline" data-id="'+E(c.id)+'">Decline</button>';
+  if(c.status==="approved")h+='<button class="b" data-a="cpublish" data-id="'+E(c.id)+'">Mark published</button>';
+  h+="</div></div>";
+ });
  return h
 }
 
@@ -331,9 +381,12 @@ function vPipeline(){var sf=(S.score&&S.score.sales_funnel)||{},h='<div class="h
  return h
 }
 
-function vScorecard(){var sc=S.score||{},daily=sc.daily||[],h='<div class="hero"><h2>Daily scorecard</h2><p>America/Bogota day boundaries. Blank means not measured — never estimated. GA4 and Facebook are manual until connectors ship.</p></div>';
+function vScorecard(){var sc=S.score||{},daily=sc.daily||[],cx=S.connectors||{},h='<div class="hero"><h2>Daily scorecard</h2><p>America/Bogota day boundaries. Blank means not measured — never estimated. Connectors pull what secrets allow; the rest stay manual.</p></div>';
  if(sc.mrr_conflict)h+='<div class="card warnl"><b>MRR conflict · UNVERIFIED</b><div class="sm" style="margin-top:6px">'+E(sc.mrr_conflict.note)+"</div></div>";
  h+='<div class="kpis">'+kpi("MRR fact",mrLabel(sc.mrr))+kpi("Calls booked",String((sc.sales_funnel&&sc.sales_funnel.CALL_BOOKED)||0))+kpi("Pending approvals",String(sc.pending_approvals||0))+kpi("DMs sent",String((sc.outreach_funnel||sc.funnel||{}).dms_sent||0))+"</div>";
+ h+='<div class="card"><b>Connections</b><div class="sm mut">Configured = secret present. Sync never invents numbers.</div><div class="sc" style="margin-top:8px"><table><tr><th>Source</th><th>Status</th><th>Mode</th></tr>';
+ [["gsc","Search Console"],["ga4","GA4"],["stripe","Stripe / MRR"],["facebook","Facebook"]].forEach(function(x){var c=cx[x[0]]||{};h+="<tr><td><b>"+x[1]+"</b></td><td>"+(c.configured?'<span class="tag ok">configured</span>':'<span class="tag wn">not configured</span>')+"</td><td class=\"sm mut\">"+E(c.mode||"—")+"</td></tr>"});
+ h+='</table></div><div class="row" style="margin-top:10px"><button class="b p" data-a="syncconn">Sync GSC + Stripe now</button></div></div>';
  if(sc.gsc_rolling)h+='<div class="help">Rolling GSC context (not a daily cell): '+E(sc.gsc_rolling.name)+" = "+E(String(sc.gsc_rolling.value))+(sc.gsc_rolling.period_end?" · through "+E(sc.gsc_rolling.period_end):"")+"</div>";
  h+='<div class="card"><b>Log today’s manual metrics</b><div class="sm mut">Proof required. Use finalized GSC days only for gsc_*.</div><div class="row" style="margin-top:8px"><div class="g"><label>Metric</label><select id="mn">'+["ga4_form_leads","fb_reach","fb_followers","gsc_clicks","mrr","calls_booked"].map(function(n){return"<option>"+n+"</option>"}).join("")+'</select></div><div class="g"><label>Value</label><input id="mv" type="number" step="any"></div><div class="g"><label>Day</label><input id="md" placeholder="YYYY-MM-DD" value="'+(daily[0]?E(daily[0].day):"")+'"></div><div class="g"><label>Proof</label><input id="mp" placeholder="export link or note"></div></div><div class="row" style="margin-top:8px"><button class="b p" data-a="addmetric">Save metric</button><button class="b" data-a="friday">Friday export</button></div></div>';
  h+='<div class="card sc"><table><tr><th>Day</th><th>GSC clicks</th><th>GA4 leads</th><th>FB reach</th><th>FB followers</th><th>MRR</th><th>Calls booked</th></tr>';
@@ -401,11 +454,12 @@ document.addEventListener("change",function(ev){var t=ev.target;
 });
 
 document.addEventListener("click",function(ev){var b=ev.target.closest("[data-t],[data-a]");if(!b)return;
- if(b.dataset.t){S.tab=b.dataset.t;if(S.tab==="more"||S.tab==="pipeline"||S.tab==="scorecard"||S.tab==="approvals")load();else render();return}
+ if(b.dataset.t){S.tab=b.dataset.t;if(S.tab==="more"||S.tab==="pipeline"||S.tab==="scorecard"||S.tab==="approvals"||S.tab==="dmq"||S.tab==="content")load();else render();return}
  var a=b.dataset.a,id=b.dataset.id,q=encodeURIComponent;
  if(a==="reload")return load();if(a==="out")return out();
  if(a==="gotab"){S.tab=id;return load()}
  if(a==="apvfilt"){S.apvFilter=id;return render()}
+ if(a==="cfilt"){S.contentFilter=id;return render()}
  if(a==="pipestat"){S.pipeStatus=id;return render()}
  if(a==="openlead"){S.leadOpen=id;S.tab="pipeline";return load()}
  if(a==="closelead"){S.leadOpen=null;S.leadDetail=null;return render()}
@@ -414,13 +468,19 @@ document.addEventListener("click",function(ev){var b=ev.target.closest("[data-t]
  if(a==="addlead")return act(function(){var cs=val("pc").split(",").map(function(x){return x.trim()});return api("POST","/leads",{name:val("pn"),city:cs[0]||"",state:cs[1]||"",source:val("ps"),status:val("pst")})},"Lead added");
  if(a==="addmetric")return act(function(){var day=val("md");return api("POST","/metrics",{name:val("mn"),value:Number(val("mv")),period_start:day,period_end:day,proof:val("mp"),unit:val("mn")==="mrr"?"usd":""})},"Metric saved");
  if(a==="friday")return act(async function(){var r=await api("GET","/scorecard/friday");var blob=new Blob([r.markdown],{type:"text/markdown"});var url=URL.createObjectURL(blob);var a=document.createElement("a");a.href=url;a.download="friday-scorecard.md";a.click();URL.revokeObjectURL(url)},"Downloaded");
+ if(a==="syncconn")return act(async function(){var r=await api("POST","/connectors/sync",{});var msg=[];if(r.gsc&&r.gsc.skipped)msg.push(String(r.gsc.skipped));else if(r.gsc&&r.gsc.error)msg.push("GSC: "+r.gsc.error);else if(r.gsc)msg.push("GSC +"+String(r.gsc.added||0));if(r.stripe&&r.stripe.mrr!=null)msg.push("Stripe MRR $"+r.stripe.mrr+" (UNVERIFIED)");else if(r.stripe&&r.stripe.skipped)msg.push(String(r.stripe.skipped));else if(r.stripe&&r.stripe.error)msg.push("Stripe: "+r.stripe.error);toast(msg.join(" · ")||"Synced")},"Synced");
  if(a==="reqapv")return act(function(){var body={type:val("aqt"),target:val("aqx")};if(val("aqc"))body.command=val("aqc");return api("POST","/approvals",body)},"Submitted");
+ if(a==="addcontent")return act(function(){return api("POST","/content",{title:val("ct"),platform:val("cp"),kind:val("ck"),scheduled_for:val("cs")||undefined,body:val("cb"),status:"draft"})},"Draft saved");
+ if(a==="csubmit")return act(function(){return api("PATCH","/content/"+q(id),{status:"pending_approval"})},"Submitted");
+ if(a==="capprove")return act(function(){return api("PATCH","/content/"+q(id),{decision:"approved"})},"Approved");
+ if(a==="cdecline")return act(function(){return api("PATCH","/content/"+q(id),{decision:"denied"})},"Declined");
+ if(a==="cpublish")return act(function(){return api("PATCH","/content/"+q(id),{status:"published"})},"Published");
  if(a==="open"){S.open=id;S.tab="work";return load()}if(a==="close"){S.open=null;S.th=null;return render()}
  if(a==="halt"){if(!confirm("Pause all DMs and browser routines?"))return;return act(function(){return api("POST","/halt",{reason:"Halted from the dashboard"})},"Paused")}
  if(a==="resume")return act(function(){return api("POST","/halt/resume")},"Resumed");
  if(a==="apv"||a==="dny")return act(function(){return api("POST","/approvals/"+q(id)+"/decide",{decision:a==="apv"?"approved":"denied"})},a==="apv"?"Approved":"Denied");
  if(a==="copy"){var t=document.querySelector('textarea[data-id="'+id+'"]');try{navigator.clipboard.writeText(t.value);toast("Copied")}catch(e){toast("Copy failed",true)}return}
- if(a==="sent")return act(async function(){var t=document.querySelector('textarea[data-id="'+id+'"]');await api("POST","/leads/"+q(id)+"/dm/sent",{text:t.value})},"Logged");
+ if(a==="sent"||a==="queuesent")return act(async function(){var t=document.querySelector('textarea[data-id="'+id+'"]');await api("POST","/leads/"+q(id)+"/dm/sent",{text:t?t.value:undefined});S.tab="dmq"},"Logged — next up");
  if(a==="savedraft")return act(async function(){var t=document.querySelector('textarea[data-id="'+id+'"]');var r=await api("PUT","/leads/"+q(id)+"/draft",{text:t.value});if(!r.ok)throw new Error(r.lint.join("; "))},"Saved");
  if(a==="fu")return act(function(){return api("POST","/leads/"+q(id)+"/followup",{})},"Logged");
  if(a.indexOf("out_")==0)return act(function(){return api("POST","/leads/"+q(id)+"/outcome",{outcome:a.slice(4)})},"Logged");
@@ -430,7 +490,7 @@ document.addEventListener("click",function(ev){var b=ev.target.closest("[data-t]
    try{await api("POST","/leads",{name:p[0],city:cs[0],state:cs[1]||"",page_url:p[2]||"",last_post:p[3]||"",detail:p[4]||"",source:"dashboard",draft:"Hi, I’m Colton with Kinexis Digital. I saw "+(p[4]||"your recent post")+". Do you currently have a website for "+p[0]+"?"});n++}catch(e){sk.push(p[0]+": "+e.message)}}
   document.getElementById("bulk").value="";toast("Added "+n+(sk.length?". Skipped: "+sk.join("; "):""),!!sk.length)});
  if(a==="newtask")return act(function(){return api("POST","/tasks",{id:val("nid"),title:val("nti"),owner:val("now"),goal_id:val("ngo")||undefined})},"Task created");
- if(a==="upd")return act(function(){return api("POST","/tasks/"+q(S.open)+"/events",{status:val("us"),proof_label:val("ul"),awaiting_colton:val("ua")==="1",done:val("ud"),proof:val("up"),next:val("un")})},"Saved");
+ if(a==="upd"){var st=val("us"),proof=val("up");if(st==="Done"&&!proof){toast("Done needs proof (link, commit SHA, or file URL)",true);return}return act(function(){return api("POST","/tasks/"+q(S.open)+"/events",{status:st,proof_label:val("ul"),awaiting_colton:val("ua")==="1",done:val("ud"),proof:proof,next:val("un")})},"Saved")}
  if(a==="reassign")return act(function(){return api("POST","/tasks/"+q(S.open)+"/reassign",{to:val("ra")})},"Reassigned");
  if(a==="newgoal")return act(function(){return api("POST","/goals",{id:val("gi"),title:val("gt"),target:val("gx")?Number(val("gx")):undefined,metric:val("gm"),due:val("gd")})},"Goal added");
  if(a==="gprog")return act(function(){return api("POST","/goals/"+q(id)+"/progress",{value:Number(document.querySelector('[data-gv="'+id+'"]').value),proof:document.querySelector('[data-gp="'+id+'"]').value})},"Updated");

@@ -61,6 +61,17 @@ paths:
     put: {operationId: saveDraft, summary: Save a DM draft and get the copy-check result, parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string}}}}}}, responses: {"200": {description: ok}}}
   /dm/today:
     get: {operationId: getDmToday, summary: Ready drafts, leads needing drafts, follow-ups due, caps and halt state, responses: {"200": {description: ok}}}
+  /dm/queue:
+    get: {operationId: getDmQueue, summary: One-at-a-time DM queue with caps and next_eligible_at for the 40-minute gap, responses: {"200": {description: ok}}}
+  /content:
+    get: {operationId: listContent, summary: Content calendar slots, parameters: [{name: status, in: query, schema: {type: string}}], responses: {"200": {description: ok}}}
+    post: {operationId: createContent, summary: Create a draft post/reel slot, requestBody: {content: {application/json: {schema: {type: object, required: [title], properties: {title: {type: string}, platform: {type: string}, kind: {type: string}, body: {type: string}, media_url: {type: string}, scheduled_for: {type: string}, status: {type: string}}}}}}, responses: {"201": {description: created}}}
+  /content/{id}:
+    patch: {operationId: patchContent, summary: Update content slot or approve/decline via decision, parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, properties: {status: {type: string}, decision: {type: string, enum: [approved, denied]}, title: {type: string}, body: {type: string}}}}}}, responses: {"200": {description: ok}}}
+  /connectors:
+    get: {operationId: connectorsStatus, summary: Which scorecard connectors are configured (booleans only), responses: {"200": {description: ok}}}
+  /connectors/sync:
+    post: {operationId: connectorsSync, summary: Owner-only sync for GSC (and Stripe MRR when secret set), responses: {"200": {description: ok}}}
   /leads/{id}/dm/sent:
     post: {operationId: logDmSent, summary: Log a DM that COLTON sent. Enforces caps, spacing, copy check and do-not-contact., parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, properties: {text: {type: string}}}}}}, responses: {"200": {description: logged}, "429": {description: cap or spacing}, "423": {description: halted}}}
   /leads/{id}/outcome:

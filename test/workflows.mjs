@@ -117,5 +117,43 @@ await t("PROMPT5 ingest stub is idempotent on email+day",async()=>{
   eq(b.s,200);eq(b.b.deduped,true);eq(b.b.id,a.b.id);
 });
 
+await t("PROMPT6 Done without proof rejected; Working>48h flagged",async()=>{
+  await call(seo,"POST","/tasks",{id:"KX-PROOF-1",title:"Ship proof loop",owner:"seo"});
+  eq((await call(seo,"POST","/tasks/KX-PROOF-1/events",{status:"Done",done:"finished"})).s,422);
+  eq((await call(seo,"POST","/tasks/KX-PROOF-1/events",{status:"Working",done:"started"})).s,201);
+  await call(seo,"POST","/tasks",{id:"KX-PROOF-47",title:"Still fresh Working",owner:"seo"});
+  eq((await call(seo,"POST","/tasks/KX-PROOF-47/events",{status:"Working",done:"started"})).s,201);
+  raw.prepare("UPDATE tasks SET updated_at=? WHERE id=?").run(T-47*36e5,"KX-PROOF-47");
+  raw.prepare("UPDATE tasks SET updated_at=? WHERE id=?").run(T-49*36e5,"KX-PROOF-1");
+  const sum=(await call(OWNER,"GET","/summary")).b;
+  eq(sum.stale_working.some(t=>t.id==="KX-PROOF-1"),true);
+  eq(sum.stale_working.some(t=>t.id==="KX-PROOF-47"),false);
+  eq((await call(OWNER,"GET","/summary")).b.health.working_over_48h.some(t=>t.id==="KX-PROOF-1"),true);
+  eq((await call(seo,"POST","/tasks/KX-PROOF-1/events",{status:"Done",done:"shipped",proof:"https://example.com/proof",proof_label:"FACT"})).s,201);
+});
+
+await t("PROMPT6 DM queue exposes current + next_eligible_at",async()=>{
+  const q=(await call(OWNER,"GET","/dm/queue")).b;
+  eq(typeof q.ready_count,"number");eq(typeof q.next_eligible_at,"number");eq(q.gap_min,40);
+  eq(Array.isArray(q.remaining),true);
+});
+
+await t("PROMPT6 content calendar draft → approval → decide",async()=>{
+  const c=await call(sales,"POST","/content",{title:"Plumbing reel draft",platform:"facebook",kind:"reel",body:"Before/after drain clear"});
+  eq(c.s,201);
+  const sub=await call(sales,"PATCH",`/content/${c.b.id}`,{status:"pending_approval"});
+  eq(sub.s,200);eq(sub.b.status,"pending_approval");eq(!!sub.b.approval_id,true);
+  eq((await call(OWNER,"PATCH",`/content/${c.b.id}`,{decision:"approved"})).b.status,"approved");
+  eq((await call(OWNER,"GET","/content?status=approved")).b.some(x=>x.id===c.b.id),true);
+});
+
+await t("PROMPT6 connectors status is boolean-only",async()=>{
+  const c=(await call(OWNER,"GET","/connectors")).b;
+  eq(typeof c.gsc.configured,"boolean");eq(typeof c.stripe.configured,"boolean");
+  eq(JSON.stringify(c).includes("sk_"),false);
+  const sync=(await call(OWNER,"POST","/connectors/sync",{})).b;
+  eq(!!sync.gsc,true);eq(!!sync.stripe,true);
+});
+
 console.log(`\nworkflows: ${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);
