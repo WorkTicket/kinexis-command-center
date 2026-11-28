@@ -1,27 +1,27 @@
 # Current task
 
 ## Goal
-Secure integration + employee activation (features frozen).
+Final connectivity phase — autonomous workforce link without daily manual relay.
 
 ## Status
-Security verified on staging. CRM 37 leads reconciled. Board partial archive only. API-side T-003 PASS for priority five; live platform T-003 still required.
+Access path-scoped to `/app`; agent Bearer API open. Connectivity audit + orchestration design landed. Live platform T-003 still owner-driven.
 
-## Done this pass
-- Disabled workers.dev bypass; Access-only host
-- Fixed `/sync` D1 “too many compound SELECT terms” bug
-- Security verification doc
-- Lead/outreach/DNC reconciliation
-- Archived 20 pre-reset board lines (no activate)
-- `scripts/t003-staging.mjs` green for grok/seo/sales/qa/claude scopes + sync
+## Done
+- Path-scope Access (`/app` only); `/` → `/app`; Bearer `/sync` verified
+- `docs/CONNECTIVITY_AUDIT.md`, `docs/ORCHESTRATION_DESIGN.md`, `docs/BOARD_RECOVERY.md`
+- Updated `T003_TEST_PLAN.md` (ChatGPT schedule≠GPT evidence)
+- Cost model under $25/mo assumptions
 
-## Next (exact)
-1. Owner: paste Group-1 install packets (Grok, Cursor, QA, Compliance) using `.local` tokens + Access headers; run real T-003 per `T003_TEST_PLAN.md`
-2. Export full Google Doc board history → re-run `import-board.mjs` archive → selective activate only after review
-3. Priority T-003: SEO, Sales, Claude (after Group 1)
-4. First real cross-family consensus decision (no simulation)
-5. Live anti-sycophancy evals only after connectivity evidence
-6. Production remains blocked
+## Next (owner)
+1. Interactive T-003: SEO Action → Grok MCP/Automation → Claude MCP → Sales/QA
+2. Attempt Grok/Claude **scheduled** autonomous runs
+3. Export full Google Doc board → archive (no activate)
+4. Approve/reject $25 orchestration API budget before any provider secrets
 
-## Blockers needing owner
-- Real ChatGPT/Grok/Claude scheduled Actions with Access headers (or accept manual relay)
-- Full Agent Board Google Doc export
+## Blocked here
+- Live ChatGPT/Grok/Claude credential installs (cannot be done from Cursor alone)
+- Live consensus + 34 behavioral evals + business pilot until connectivity classes recorded
+- Production
+
+## Prod
+Blocked.

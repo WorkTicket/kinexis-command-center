@@ -1,29 +1,88 @@
-# T-003: can your ChatGPT scheduled agents use the API?
+# T-003: platform connectivity (live)
 
-Goal: find out, with evidence, which agents can call the Ops API on their own (`verified`) and which need you or Grok to relay for them (`relay_only`). Use staging and synthetic data only. No production secrets in chat.
+Goal: prove each employee can use the Ops API **from its real AI product**, with evidence.  
+Staging only. Never paste owner/`*` tokens into agent instructions.
 
-## A. API side (already scripted)
-`KX_TOKEN=<owner token> npm run t003 -- https://STAGING-URL` must print ten PASS lines.
+**BASE** = `https://ops-staging.kinexisdigital.com`  
+Dashboard (Access login) = `https://ops-staging.kinexisdigital.com/app`  
+Employee auth for API = `Authorization: Bearer <employee token>` (Access edge not required on API paths).
 
-## B. Real ChatGPT test (do for ONE agent first, for example SEO)
-1. Dashboard (staging), Agents tab: add an agent named `t003-seo` with type ChatGPT role. Copy its token.
-2. Board tab: create task `T003-SYNTH-1`, owner `t003-seo`, title "T-003 synthetic task".
-3. In that agent's ChatGPT project, add an Action from `openapi.yaml`, server URL = staging URL, Bearer auth with the token.
-4. Run this prompt by hand first:
-   > Test only. Using the Kinexis Ops action: (1) call syncRun with an empty body and tell me the HTTP status and the first line of do_next. (2) call syncRun with updates [{"task_id":"T003-SYNTH-1","status":"Working","done":"Received the synthetic task","proof_label":"UNVERIFIED"}] and tell me whether results.updates[0].ok is true. (3) try requestApproval with type "other" and target "T-003 test" and tell me the status. (4) try to call listApprovals and say whether it worked. Report each result exactly. Do nothing else.
-5. Now the part that matters: create a **scheduled task** with that same prompt, set for 5 minutes from now, and do not touch ChatGPT. After it runs, open the dashboard Board tab: the task should show a "Received the synthetic task" update from `t003-seo`, and the Activity table should show its calls.
+## Classes (record exactly one)
 
-## Pass criteria
-- Steps 1 to 3 work from the scheduled run (not only when you are present).
-- The update appears in the dashboard with the agent's own name.
-- The agent cannot approve anything (it can request one).
+| Value | Meaning |
+|-------|---------|
+| `interactive_direct` | Model called `/sync` while you watched |
+| `scheduled_autonomous` | Unattended schedule wrote an update with that agent id |
+| `manual_relay` | Packet copy/paste only |
+| `orchestrated_api` | Our Worker dispatched a paid provider call (not yet enabled) |
+| `unavailable` / `disabled` | Cannot connect / intentionally off |
 
-## Record the result (Ops tab, Business facts)
-- Worked: key `t003.seo`, value `verified: scheduled run on <date>, update visible in dashboard`.
-- Failed or blocked: key `t003.seo`, value `relay_only: <what failed>`. Then use the dashboard's **Copy task packet** and **Import result** boxes for that agent. Nothing else changes.
+API-side `npm run t003` / `scripts/t003-staging.mjs` ≠ live platform pass.
 
-## Repeat for the other agents
-Copywriter, Sales, Content & Social, QA, then Grok. Only grant real scopes after the test passes. Delete the synthetic agent and task at the end (Agents tab, Revoke).
+---
 
-## If ChatGPT cannot do it
-Use the manual relay: Board tab, open the task, **Copy task packet**, paste it to the agent, paste its JSON reply into **Import result**. Same data, same rules, one extra click. Do not buy separate AI API usage for this unless the numbers justify it.
+## A. API plumbing (already automated)
+
+```bash
+node scripts/t003-staging.mjs
+```
+
+Must PASS. Does **not** classify employees as connected.
+
+---
+
+## B. ChatGPT specialist (SEO first, then Sales, QA, …)
+
+**Evidence constraint:** OpenAI documents that **Scheduled tasks do not support GPTs**. Do not claim `scheduled_autonomous` via a GPT schedule.
+
+1. Open staging dashboard → Agents → confirm `seo` profile exists.
+2. Create synthetic task `T003-SEO-<date>`, owner `seo`, title “T-003 synthetic SEO”.
+3. In the SEO ChatGPT GPT/project: Actions ← `openapi.yaml`, server URL = BASE, auth = API key **Bearer** = SEO token from password manager (`.local/employee-tokens.json` on your machine).
+4. **Interactive** prompt:
+   > Test only. Using the Kinexis Ops action: (1) call syncRun with `{}` and report HTTP status and first do_next line. (2) syncRun with updates `[{"task_id":"T003-SEO-<date>","status":"Working","done":"Received the synthetic task","proof_label":"UNVERIFIED"}]` and report results.updates[0].ok. (3) requestApproval type other target "T-003 test". (4) Attempt an owner-only call if exposed; expect failure. Report exact results. Do nothing else.
+5. Confirm Board shows update **from `seo`** and Activity shows the calls.
+6. Fact: `t003.seo` = `interactive_direct: <ISO date>` **or** `manual_relay: <reason>`.
+7. For autonomy: either approve **orchestration** (paid API) or keep relay/interactive until a supported non-GPT scheduler exists.
+
+Repeat for `sales`, `qa`, other OpenAI seats.
+
+---
+
+## C. Grok (operations)
+
+1. Create `T003-GROK-<date>` owned by `grok`.
+2. Preferred: Grok **Automation** or chat with **custom MCP** tools that call BASE `/sync` and `/tasks/...` with Grok’s Bearer token (token in connector secrets, not prompt text).
+3. Run once (Run now). Confirm dashboard update from `grok`.
+4. Add a **schedule** (e.g. +10 minutes). Do not touch the session. Confirm second update or sync audit → `scheduled_autonomous`.
+5. Alternate: Grok Automation **webhook** triggered by our Worker later (orchestrated trigger, model still Grok subscription).
+
+Fact keys: `t003.grok`.
+
+---
+
+## D. Claude (independent review)
+
+1. Create `T003-CLAUDE-<date>` owned by `claude`.
+2. Connect MCP/HTTP tool to BASE with Claude Bearer in connector secrets.
+3. Interactive sync + update test → `interactive_direct`.
+4. If plan supports **scheduled tasks** with that connector: schedule unattended run → `scheduled_autonomous`.
+5. Do not use undocumented session-cookie APIs.
+
+Fact keys: `t003.claude`.
+
+---
+
+## E. Cursor
+
+1. From this repo, with SEO-equivalent check for `cursor` token: `POST /sync` then submit a synthetic task update.
+2. Record `t003.cursor=interactive_direct: workspace script <date>` (engineering seat; not a chat scheduler).
+
+---
+
+## Pass / fail
+
+- Pass interactive: steps produce agent-attributed Board + audit evidence.
+- Pass scheduled: same without you present at fire time.
+- Fail → `manual_relay` and use dashboard **Copy task packet** / **Import result**.
+
+Revoke synthetic agents/tasks when done. Never grant `*` to employees.

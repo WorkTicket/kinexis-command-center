@@ -148,7 +148,8 @@ await t("summary feeds the dashboard: needs-you, stale, agents, goals, recent",a
  const s=(await call(OWNER,"GET","/summary")).b;eq(s.needs_colton.tasks.some(x=>x.id==="KX-SEO-001"),true,"needs colton");eq(s.stale.some(x=>x.id==="KX-STALE-001"),true,"stale");
  eq(s.agents.some(a=>a.id==="seo"&&a.last_seen>0),true);eq(s.goals.length,1);eq(s.recent.length>0,true)});
 await t("dashboard is served without a token and carries a strict CSP; API stays locked",async()=>{
- const r=await handle(new Request("https://x/"),env,{now:T});const h=await r.text();eq(r.status,200);eq(h.includes("Kinexis Command Center"),true);
+ const root=await handle(new Request("https://x/"),env,{now:T});eq(root.status,302);eq(root.headers.get("location"),"https://x/app");
+ const r=await handle(new Request("https://x/app"),env,{now:T});const h=await r.text();eq(r.status,200);eq(h.includes("Kinexis Command Center"),true);
  eq(r.headers.get("content-security-policy").includes("connect-src 'self'"),true);eq(h.includes("kx_"+"a".repeat(64)),false);eq((await call(null,"GET","/summary")).s,401)});
 await t("forgiving input: common status words are mapped and reported; nonsense is rejected with a hint",async()=>{
  await call(seo,"POST","/tasks",{id:"KX-LEN-001"});const p=b=>call(seo,"POST","/tasks/KX-LEN-001/events",b);

@@ -16,18 +16,21 @@ Hosts:
 | Team domain | `kinexis.cloudflareaccess.com` |
 | Application | KinexIS Ops Staging |
 | Audience (AUD) | `199fdee3946335a2f3f09593c21ab7ce03d354bcf0ef89dde9a8d9c418f94e56` |
+| Destinations | **`/app` only** (so agent Bearer API is not blocked by Access) |
 | Policies | Allow Colton emails; non-identity service token for CLI |
 | Staging Worker vars | `ACCESS_TEAM_DOMAIN` + `ACCESS_AUD` set |
+| Root `/` | Worker redirects to `/app` (Access then applies) |
 
 ## Checks
 
 | Check | Result |
 |-------|--------|
-| Unauthenticated `/` `/app` on custom host | **302** → Access login |
-| Unauthenticated API on custom host without Access client | **Blocked** (Access) |
+| Unauthenticated `/app` | **302** → Access login |
+| Unauthenticated `/` | **302** → `/app` (then Access) |
+| Unauthenticated `/me` `/sync` | **401** (API open at edge; app auth required) |
+| Employee Bearer on `/me` `/sync` (no Access headers) | **200** |
 | workers.dev alternate UI/API | **404** (subdomain disabled; `workers_dev: false`) |
-| Owner Bearer alone without Access JWT/service token | **403** Access requirement |
-| Owner + Access service token | **200** `/me` |
+| Owner Bearer alone without Access JWT | **403** on owner `*` routes (ACCESS_AUD) |
 | Bogus Bearer | **401** |
 | Employee tokens authenticate | **200** `/me` (scoped) |
 | Employee cannot `GET /admin/agents` | **403** |

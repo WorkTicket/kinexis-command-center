@@ -530,7 +530,9 @@ const R=[["POST","/admin/archive",archiveIn],["GET","/archive",archiveGet],["GET
  .map(([m,p,h])=>[m,new RegExp("^"+p.replace(/:(\w+)/g,"(?<$1>[^/]+)")+"$"),h]);
 
 export async function handle(req,env,opt={}){const url=new URL(req.url),now=opt.now??Date.now(),c={db:env.DB,now,url,params:{},body:{},a:null,fetch:opt.fetch||fetch};
- if(req.method==="GET"&&(url.pathname==="/"||url.pathname==="/app"))return new Response(UI,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","content-security-policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'","x-content-type-options":"nosniff"}});
+ // Staging Access protects /app only so agent Bearer API stays callable. Send bare / to /app.
+ if(req.method==="GET"&&url.pathname==="/"){return Response.redirect(new URL("/app",url).toString(),302)}
+ if(req.method==="GET"&&url.pathname==="/app")return new Response(UI,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","content-security-policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'","x-content-type-options":"nosniff"}});
  if(req.method==="GET"&&url.pathname==="/guide"){let a=null;try{a=await auth(c,req)}catch{}return new Response(guide(a,url.origin),{headers:{"content-type":"text/markdown; charset=utf-8"}})}
  if(url.pathname==="/health")return J({ok:true,service:"kinexis-ops-api"});
  let status=500;
