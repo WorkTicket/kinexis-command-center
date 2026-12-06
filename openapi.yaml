@@ -35,6 +35,9 @@ paths:
     post: {operationId: handoffTask, summary: Hand a task to another agent, parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, required: [to], properties: {to: {type: string}, next: {type: string}}}}}}, responses: {"200": {description: ok}}}
   /tasks/{id}/ack:
     post: {operationId: ackTask, summary: Accept a handed-off task, parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: ok}}}
+  /schedule-requests:
+    post: {operationId: requestGrokSchedule, summary: "Ask Grok to run something later or on a repeat (ChatGPT cannot schedule GPTs). Grok is woken when it is due and the result comes back to you as a message.", requestBody: {content: {application/json: {schema: {type: object, required: [title, action], properties: {title: {type: string}, action: {type: string, description: Exactly what Grok should do and what proof to return}, run_at: {type: string, example: "2026-12-08T14:00:00Z", description: ISO time within 90 days; omit for now}, recurrence: {type: string, enum: [none, daily, weekdays, weekly]}, deliverable: {type: string}, priority: {type: integer}}}}}}, responses: {"201": {description: queued}, "409": {description: duplicate}, "429": {description: too many open requests}}}
+    get: {operationId: listMyScheduleRequests, summary: Your schedule requests and their status, responses: {"200": {description: ok}}}
   /board/line:
     post: {operationId: postBoardLine, summary: Post the one-line board format, requestBody: {content: {application/json: {schema: {type: object, required: [line], properties: {line: {type: string, example: "KX-SEO-001 | SEO | Working | Checked 37 URLs | FACT: gsc export | none | Hand to Copywriter"}}}}}}, responses: {"201": {description: recorded}}}
   /approvals:

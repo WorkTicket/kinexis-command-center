@@ -6,6 +6,8 @@ import {syncGsc} from "./gsc.js";
 import {createDecisionHandlers} from "./decisions.js";
 import {ROLES,CONSTITUTION_VERSION,roleById} from "./roles.js";
 import {handleMcp,tickGrokBotWebhook} from "./mcp.js";
+import {seedWeeklyTasks,draftWithAI} from "./autopilot.js";
+import {createRequest,listRequests,releaseDue,afterEvent} from "./schedule.js";
 const SCOPES=["read","goals:write","metrics:write","leads:write","dm:log","tasks:write","approvals:request","approvals:decide","releases:write","routines:write"];
 const STATUSES=["Ready","Working","Waiting","Blocked","Done"];
 const VERDICTS=["PASS","FAIL","NOT VERIFIED"];
@@ -149,7 +151,8 @@ async function postEvent(c,id,b0){const{o:b,adj}=lenient(b0);const t=await owned
  if(b.supersedes&&!await one(c,"SELECT 1 FROM task_events WHERE id=? AND task_id=?",b.supersedes,id))bad(400,"supersedes must be an earlier event of this task");
  const st=[P(c,"INSERT INTO task_events(task_id,agent,status,done,proof_label,proof,need,next,supersedes,relayed_by,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?)",id,c.a.id,b.status||t.status,b.done||"",label,b.proof||"",b.need||"",b.next||"",b.supersedes||null,b.relayed_by||null,c.now),
   P(c,"UPDATE tasks SET status=?,qa_verdict=?,awaiting_colton=?,lease_until=CASE WHEN lease_until IS NULL THEN NULL ELSE ? END,updated_at=? WHERE id=?",b.status||t.status,b.qa_verdict||t.qa_verdict,b.awaiting_colton===undefined?t.awaiting_colton:(b.awaiting_colton?1:0),c.now+LEASE,c.now,id)];
- await c.db.batch(st);return{id,status:b.status||t.status,qa_verdict:b.qa_verdict||t.qa_verdict,...(adj.length?{adjusted:adj}:{})}}
+ await c.db.batch(st);try{await afterEvent(SCH(c),t,b.status||t.status,b.done)}catch(e){console.error("schedule-after",e.message)}
+ return{id,status:b.status||t.status,qa_verdict:b.qa_verdict||t.qa_verdict,...(adj.length?{adjusted:adj}:{})}}
 async function taskEvent(c){need(c,"tasks:write");return[await postEvent(c,c.params.id,c.body),201]}
 async function boardLine(c){need(c,"tasks:write");const p=String(c.body.line||"").split("|").map(s=>s.trim());
  if(p.length<6)bad(400,"Use: ID | Owner | Status | Done | Proof | Need | Next");
@@ -184,7 +187,7 @@ async function myQueue(c){need(c,"read");await reclaim(c);const id=c.a.id,since=
  const msgs=await all(c,"SELECT id,from_agent,task_id,kind,substr(body,1,300) body FROM messages WHERE to_agent=? AND read_at IS NULL ORDER BY id LIMIT 5",id);
  if(msgs.length)await run(c,`UPDATE messages SET read_at=? WHERE id IN (${msgs.map(()=>"?").join(",")})`,c.now,...msgs.map(x=>x.id));
  const out={changed:true,rev,agent:id,halted:h.on?{reason:h.reason}:false,
-  mine:await all(c,"SELECT id,title,status,qa_verdict,awaiting_colton,priority,next_owner,goal_id FROM tasks WHERE owner=? AND status!='Done' ORDER BY priority,updated_at LIMIT 15",id),
+  mine:await all(c,"SELECT id,title,status,qa_verdict,awaiting_colton,priority,next_owner,goal_id FROM tasks WHERE owner=? AND status!='Done' AND NOT (status='Waiting' AND dedupe_key LIKE 'sch:%') ORDER BY priority,updated_at LIMIT 15",id),
   incoming_handoffs:await all(c,"SELECT id,title,owner AS from_owner FROM tasks WHERE next_owner=?",id),
   approvals_ready:await all(c,"SELECT id,type,target FROM approvals WHERE requested_by=? AND status='approved' AND consumed=0",id),
   messages:msgs,
@@ -369,6 +372,11 @@ function doNext(q){if(q.halted)return["STOP. Everything is halted ("+(q.halted.r
  if(!q.mine.length&&(q.open_pool||[]).length)d.push(`${q.open_pool.length} unclaimed task(s) are open. If the top one fits your role, claim it: POST /tasks/${q.open_pool[0].id}/claim ("${q.open_pool[0].title}", priority ${q.open_pool[0].priority}).`);
  for(const r of q.routines)if(!r.enabled)d.push(`Routine ${r.id} is paused (${r.paused_reason||"paused"}). Do not run it.`);
  if(!d.length)d.push("Nothing assigned to you. Reply 'No work' and stop.");return d.slice(0,12)}
+const SCH=c=>({now:c.now,bad,one:(q,...a)=>one(c,q,...a),all:(q,...a)=>all(c,q,...a),run:(q,...a)=>run(c,q,...a)});
+async function schedReq(c){need(c,"tasks:write");const who=isAdmin(c)&&c.body.for_agent?String(c.body.for_agent).toLowerCase():c.a.id;
+ if(who==="grok")bad(400,"Grok does not need to ask itself. Create a routine instead.");
+ if(!await agentExists(c,who))bad(400,"Unknown for_agent: "+who);return[await createRequest(SCH(c),who,c.body),201]}
+async function schedList(c){need(c,"read");return[{requests:await listRequests(SCH(c),c.a.id,isAdmin(c))}]}
 async function sync(c){need(c,"read");const b=c.body,out={},cap=a=>Array.isArray(a)?a.slice(0,20):[];let wrote=false;
  const sub=async(fn,item,params)=>{try{const r=await fn({...c,body:item,params:params||{}});return{ok:true,...(Array.isArray(r)?r[0]:r)}}catch(e){if(e instanceof HttpErr)return{ok:false,error:e.message,hint:hintFor(e.s,e.message),...e.x};throw e}};
  const tid=x=>String(x||"").toUpperCase();
@@ -377,6 +385,7 @@ async function sync(c){need(c,"read");const b=c.body,out={},cap=a=>Array.isArray
  if(U.length){wrote=true;out.updates=[];for(const u of U)out.updates.push({task_id:tid(u.task_id),...await sub(async c2=>{need(c2,"tasks:write");return postEvent(c2,tid(u.task_id),u)},u)})}
  if(M.length){wrote=true;out.messages=[];for(const m of M)out.messages.push({to:m.to,...await sub(sendMsg,m)})}
  if(G.length){wrote=true;out.progress=[];for(const g of G)out.progress.push({goal_id:tid(g.goal_id),...await sub(goalProgress,g,{id:tid(g.goal_id)})})}
+ const SR=cap(b.schedule_requests);if(SR.length){wrote=true;out.schedule_requests=[];for(const r of SR)out.schedule_requests.push({title:r.title,...await sub(schedReq,r)})}
  if(b.run&&b.run.routine){wrote=true;out.run=await sub(logRun,b.run,{id:b.run.routine})}
  const u=new URL("https://x/queue");if(!wrote&&b.since)u.searchParams.set("since",String(b.since));
  const q=(await myQueue({...c,url:u}))[0];return[wrote?{results:out,...q}:q]}
@@ -390,6 +399,7 @@ You never send DMs, post, deploy, spend or approve anything. Colton does those. 
 \`POST /sync\` with a JSON body. It saves everything you send, then returns your queue.
 - Only checking? Send \`{"since": <rev from your last run>}\`. If the reply is \`{"changed":false}\`, say "No changes" and stop.
 - Otherwise read \`do_next\`. It is your ordered to-do list. Do it top to bottom. Save \`rev\` for next time.
+- Need something done later or on a repeat (you cannot schedule yourself)? Ask Grok: put \`schedule_requests:[{"title","action","run_at","recurrence"}]\` in \`/sync\` (or POST /schedule-requests). Grok is woken when it is due and the result arrives as a message. Max 10 open.
 
 ## What you can send in /sync (all optional, max 20 each)
 - \`updates\`: [{"task_id":"KX-SEO-001","status":"Working","done":"what changed","proof_label":"FACT","proof":"link or test result","need":"","next":""}]
@@ -481,7 +491,7 @@ async function platformWorkpack(c){
  return[{version:"workpack-v1-2026-11-27",additional_monthly_cost_usd:0,platform,label:PLATFORMS[platform].label,constitution_version:CONSTITUTION_VERSION,
   mode_hint:platform==="chatgpt"?"Prefer interactive Actions or batched_relay; ChatGPT scheduled tasks do not support GPTs.":platform==="grok"?"Prefer Grok Bot MCP + routines/webhooks (subscription). Do not use paid api.x.ai.":platform==="claude"?"Batch independent reviews; respect free-tier limits. No Anthropic API.":"Run from this workspace only.",
   employees,pending_reviews:reviews,paste_text:paste||"(No open packets for this platform.)",
-  return_format:{updates:[{task_id:"ID",status:"Working|Waiting|Blocked|Done",done:"what changed",proof_label:"UNVERIFIED|FACT|INFERENCE|ASSUMPTION",proof:"optional",need:"",next:""}],assessments:[{decision_id:"D-…",stance:"support|oppose|abstain",rationale:"…"}]}}]
+  return_format:{schedule_requests:[{for_agent:"seo",title:"what",action:"exactly what Grok should do",run_at:"2026-12-08T14:00:00Z",recurrence:"none|daily|weekdays|weekly"}],updates:[{task_id:"ID",status:"Working|Waiting|Blocked|Done",done:"what changed",proof_label:"UNVERIFIED|FACT|INFERENCE|ASSUMPTION",proof:"optional",need:"",next:""}],assessments:[{decision_id:"D-…",stance:"support|oppose|abstain",rationale:"…"}]}}]
 }
 async function platformImport(c){
  if(!isAdmin(c))bad(403,"Owner only");
@@ -500,6 +510,12 @@ async function platformImport(c){
    finally{c.a=prev}
   }catch(e){if(e instanceof HttpErr)results.updates.push({task_id:u.task_id,ok:false,error:e.message});else throw e}
  }
+ results.schedule_requests=[];
+ for(const r of (Array.isArray(b.schedule_requests)?b.schedule_requests:[]).slice(0,20)){
+  try{const who=String(r.for_agent||"").toLowerCase();if(!who||who==="colton")bad(400,"schedule request needs for_agent (employee id)");
+   if(!await agentExists(c,who))bad(400,"Unknown for_agent: "+who);if(who==="grok")bad(400,"Grok does not need to ask itself");
+   results.schedule_requests.push({ok:true,...await createRequest(SCH(c),who,r)})}
+  catch(e){if(e instanceof HttpErr)results.schedule_requests.push({ok:false,error:e.message,...e.x});else throw e}}
  return[{imported:true,relayed_by:relay,additional_monthly_cost_usd:0,results,note:"Assessments: Decisions tab or POST /decisions/:id/assessments with relay provenance. Never bypass consensus."}]}
 async function zeroCostStatus(c){
  if(!isAdmin(c))bad(403,"Owner only");
@@ -597,7 +613,7 @@ const R=[["POST","/admin/archive",archiveIn],["GET","/archive",archiveGet],["GET
 ["POST","/routines",upRoutine],["GET","/routines",listRoutines],["GET","/routines/:id/should-run",shouldRun],["POST","/routines/:id/runs",logRun],["POST","/routines/:id/resume",resumeRoutine],
 ["POST","/admin/agents",newAgent],["GET","/admin/agents",listAgentsAdmin],["POST","/admin/agents/:id/profile",setProfile],["DELETE","/admin/agents/:id",revoke],["GET","/admin/audit",auditLog],
 ["GET","/admin/workpacks/:platform",platformWorkpack],["POST","/admin/workpacks/import",platformImport],["GET","/admin/zero-cost",zeroCostStatus],
-["POST","/admin/grok/tick",grokTick],["GET","/admin/grok/audit",grokAudit],
+["POST","/admin/grok/tick",grokTick],["POST","/schedule-requests",schedReq],["GET","/schedule-requests",schedList],["POST","/admin/autopilot",async c=>{if(!isAdmin(c))bad(403,"Owner only");return[await runAutopilot(c.env||{},c.now)]}],["GET","/admin/grok/audit",grokAudit],
 ["GET","/employees/configs",employeeConfigs],["GET","/employees/:id/config",employeeConfig],
 ["POST","/decisions",D.propose],["GET","/decisions",D.list],["GET","/decisions/:id/packet",D.packet],["POST","/decisions/:id/evidence",D.addEvidence],
 ["POST","/decisions/:id/assessments",D.assess],["POST","/decisions/:id/reveal",D.reveal],["POST","/decisions/:id/evaluate",D.evaluate],
@@ -629,10 +645,25 @@ export async function handle(req,env,opt={}){const url=new URL(req.url),now=opt.
   return new Response(out,{status:s,headers:{"content-type":"application/json"}})
  }catch(e){if(e instanceof HttpErr){status=e.s;return J({error:e.message,hint:hintFor(e.s,e.message),...e.x},e.s)}console.error(e);status=500;return J({error:"Internal error"},500)}
  finally{try{if(c.a)await run(c,"INSERT INTO audit(agent,method,path,status,ts) VALUES(?,?,?,?,?)",c.a.id,req.method,url.pathname,status,now)}catch{}}}
+export async function runSchedules(env,now=Date.now(),fetchFn=fetch){
+ const c={db:env.DB,now,url:new URL("https://autopilot/"),params:{},body:{},a:null,fetch:fetchFn,env};
+ const released=await releaseDue(SCH(c));let wake={skipped:true,reason:"nothing due"};
+ if(released.length)wake=await tickGrokBotWebhook(env,{fetch:fetchFn,event:"ops.schedule_due",instruction:"Scheduled work is due: "+released.join(", ")+". Run the Kinexis Ops sync skill now. Call ops_sync with {}, then do each SCH- task exactly as its packet says. Post Done with proof (or Blocked with need). Never DM, deploy, spend, or approve."});
+ return{released,wake}}
+export async function runAutopilot(env,now=Date.now()){
+ const c={db:env.DB,now,url:new URL("https://autopilot/"),params:{},body:{},a:null,fetch,env};
+ const h={env,now,one:(q,...a)=>one(c,q,...a),all:(q,...a)=>all(c,q,...a),run:(q,...a)=>run(c,q,...a),packet:t=>buildPacket(c,t),
+  post:async(seat,id,b)=>{c.a={id:seat,scopes:["read","tasks:write"],name:seat};try{return await postEvent(c,id,b)}finally{c.a=null}}};
+ const schedules=await runSchedules(env,now).catch(e=>({error:e.message}));
+ const seeded=await seedWeeklyTasks(h);
+ const drafts=await draftWithAI(h).catch(e=>({error:e.message}));
+ return{schedules,seeded,drafts}}
 export default{fetch:(req,env)=>handle(req,env),scheduled:(ev,env,ctx)=>{
  ctx.waitUntil((async()=>{
+  const daily=!ev.cron||ev.cron==="0 12 * * *";
+  if(!daily){const r=await runSchedules(env).catch(e=>({error:e.message}));if(r.released?.length||r.error)console.log("schedules",JSON.stringify(r));return}
+  const ap=await runAutopilot(env).catch(e=>({error:e.message}));console.log("autopilot",JSON.stringify(ap));
   await syncGsc(env).catch(e=>console.error("gsc",e.message));
-  // Optional: wake Grok Bot routine via owner-configured webhook (secrets only; $0 model API).
   const tick=await tickGrokBotWebhook(env).catch(e=>({error:e.message}));
   if(tick&&!tick.skipped)console.log("grok-bot-tick",JSON.stringify(tick));
  })());

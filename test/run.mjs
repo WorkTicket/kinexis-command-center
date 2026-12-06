@@ -468,4 +468,52 @@ await t("Grok MCP gateway: auth, tools, sync/packet/update audited as grok",asyn
  eq((await call(seo,"GET","/admin/grok/audit")).s,403);
  const tick=(await call(OWNER,"POST","/admin/grok/tick")).b;eq(tick.skipped,true)});
 
+
+await t("autopilot: seeds weekly tasks once, drafts with free AI as UNVERIFIED, never Done, no-op without binding",async()=>{
+ const {runAutopilot}=await import("../src/app.js");
+ raw.prepare("INSERT OR IGNORE INTO agent_profiles(agent_id,role_title,model_family,integration_mode,updated_at) VALUES('seo','SEO','openai','batched_relay',0)").run();
+ const a=await runAutopilot({DB},T);
+ if(!a.seeded.some(x=>x.startsWith("AUTO-SEO-")))throw new Error("no seo task seeded");
+ eq(a.drafts.skipped,true,"AI off");
+ const b=await runAutopilot({DB},T);eq(b.seeded.length,0,"seeded twice");
+ const ai={run:async()=>({response:"Plan: fix titles. We deployed it and it is live."})};
+ const d=await runAutopilot({DB,AI:ai,AUTOPILOT:"on"},T);
+ eq(d.drafts.drafted[0].ok,true,"draft posted");
+ const ev=raw.prepare("SELECT status,proof_label,done,relayed_by FROM task_events WHERE relayed_by='workers-ai-autopilot'").get();
+ eq(ev.proof_label,"UNVERIFIED");eq(ev.status,"Working");if(/\bdeployed\b/i.test(ev.done))throw new Error("claim word leaked");
+ const d2=await runAutopilot({DB,AI:ai,AUTOPILOT:"on"},T);eq(raw.prepare("SELECT COUNT(*) n FROM (SELECT task_id FROM task_events WHERE relayed_by='workers-ai-autopilot' GROUP BY task_id HAVING COUNT(*)>1)").get().n,0,"a task was drafted twice");
+});
+
+await t("schedule requests: ChatGPT seat asks Grok, Grok is woken when due, result returns, repeats",async()=>{
+ const {runSchedules}=await import("../src/app.js");
+ const at=new Date(T+2*H).toISOString();
+ const r=await call(seo,"POST","/schedule-requests",{title:"Check indexing of new pages",action:"Open Search Console and report indexed vs submitted URLs.",run_at:at,recurrence:"daily"});
+ eq(r.s,201,"create");eq(r.b.owner,"grok");eq(r.b.status,"Waiting");const id=r.b.id;
+ eq((await call(seo,"POST","/schedule-requests",{title:"Check indexing of new pages",action:"x",run_at:at})).s,409,"duplicate");
+ eq((await call(grok,"POST","/schedule-requests",{title:"Grok asks grok",action:"x"})).s,400,"grok self");
+ eq((await call(seo,"POST","/schedule-requests",{title:"Bad time",action:"x",run_at:"nope"})).s,422,"bad time");
+ eq((await call(seo,"POST","/schedule-requests",{title:"Too far away",action:"x",run_at:new Date(T+200*D).toISOString()})).s,422,"too far");
+ eq((await call(grok,"GET","/queue")).b.mine.some(x=>x.id===id),false,"not yet in grok queue");
+ const hits=[];const fake=async(u,o)=>{hits.push({u,o});return new Response("{}",{status:200})};
+ const env2={DB,GROK_BOT_WEBHOOK_URL:"https://grok.example/hook",GROK_BOT_WEBHOOK_KEY:"k"};
+ const early=await runSchedules(env2,T+H,fake);eq(early.released.length,0,"not due");eq(hits.length,0,"no wake early");
+ const due=await runSchedules(env2,T+3*H,fake);eq(due.released.includes(id),true,"released");eq(hits.length,1,"woke grok");
+ eq(hits[0].o.headers.authorization,"Bearer k");if(!JSON.parse(hits[0].o.body).instruction.includes(id))throw new Error("wake lacks task id");
+ const again=await runSchedules(env2,T+4*H,fake);eq(again.released.length,0,"released twice");
+ T=T+3*H;
+ eq((await call(grok,"GET","/queue")).b.mine.some(x=>x.id===id&&x.status==="Ready"),true,"now in grok queue");
+ const done=await call(grok,"POST","/tasks/"+id+"/events",{status:"Done",done:"Indexed 31 of 37 URLs",proof_label:"FACT",proof:"gsc export 2026-11-28"});eq(done.s,201,"grok done");
+ const msg=(await call(seo,"GET","/queue")).b.messages.find(m=>m.task_id===id);if(!msg||!msg.body.includes("31 of 37"))throw new Error("requester not messaged");
+ const list=(await call(seo,"GET","/schedule-requests")).b.requests;eq(list.some(x=>x.id===id),true,"listed");
+ const next=raw.prepare("SELECT id,status,owner FROM tasks WHERE id=?").get(id+"-2");eq(next?.status,"Waiting","repeat queued");eq(next.owner,"grok");
+ eq((await call(coding,"GET","/schedule-requests")).b.requests.some(x=>x.id===id),false,"other seats cannot see it");
+});
+await t("schedule requests via /sync and relay import; open-request cap",async()=>{
+ const s=await call(seo,"POST","/sync",{schedule_requests:[{title:"Weekly GSC snapshot",action:"Pull last 7 days of clicks",run_at:new Date(T+D).toISOString(),recurrence:"weekly"}]});
+ eq(s.s,200);eq(s.b.results.schedule_requests[0].ok,true,"sync create");
+ const imp=await call(OWNER,"POST","/admin/workpacks/import",{relayed_by:"batched-relay",schedule_requests:[{for_agent:"coding",title:"Nightly link check",action:"Crawl kinexisdigital.com for broken links",recurrence:"daily"}]});
+ eq(imp.b.results.schedule_requests[0].ok,true,"import create");eq(imp.b.results.schedule_requests[0].status,"Ready","due now");
+ let last;for(let n=0;n<12;n++)last=await call(seo,"POST","/schedule-requests",{title:"Flood request number "+n+" unique",action:"x",run_at:new Date(T+(n+2)*D).toISOString()});
+ eq(last.s,429,"cap");
+});
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);
