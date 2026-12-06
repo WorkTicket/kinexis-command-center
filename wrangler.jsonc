@@ -6,7 +6,9 @@
   "workers_dev": true,
   "d1_databases": [{ "binding": "DB", "database_name": "kinexis-ops", "database_id": "REPLACE_WITH_PRODUCTION_ID" }],
   // Search Console sync, daily at 12:00 UTC (7:00 AM Bogota). Does nothing until the three secrets exist.
-  "triggers": { "crons": ["0 12 * * *"] },
+  "triggers": { "crons": ["0 12 * * *", "*/15 * * * *"] },
+  // Free Workers AI binding for the $0 autopilot (only used when var AUTOPILOT = "on").
+  "ai": { "binding": "AI" },
   "vars": {
     "GSC_SITE": "sc-domain:kinexisdigital.com",
     // Fill these in after you create the Cloudflare Access application (DEPLOY_CHECKLIST.md step 6). Empty = Access not enforced yet.
@@ -20,9 +22,12 @@
       // Custom host only — workers.dev left enabled briefly for cutover then disabled via API after deploy.
       // Prefer ops-staging.kinexisdigital.com (Access-gated). Do not use unprotected alternate UI routes.
       "workers_dev": false,
+      "triggers": { "crons": ["0 12 * * *", "*/15 * * * *"] },
+      "ai": { "binding": "AI" },
       "d1_databases": [{ "binding": "DB", "database_name": "kinexis-ops-staging", "database_id": "b13f47e7-e759-4696-be04-939bc0ad8fbb" }],
       "vars": {
         "GSC_SITE": "",
+        "AUTOPILOT": "on",
         "ACCESS_TEAM_DOMAIN": "kinexis.cloudflareaccess.com",
         "ACCESS_AUD": "199fdee3946335a2f3f09593c21ab7ce03d354bcf0ef89dde9a8d9c418f94e56"
       }

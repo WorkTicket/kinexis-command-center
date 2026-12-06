@@ -54,6 +54,32 @@ paths:
                   items: {type: string}
       responses:
         "200": {description: ok}
+  /schedule-requests:
+    post:
+      operationId: requestGrokSchedule
+      summary: Ask Grok to run something later or on a repeat. Result returns to you as a message.
+      x-openai-isConsequential: true
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, action]
+              properties:
+                title: {type: string}
+                action: {type: string, description: "Exactly what Grok should do and what proof to return"}
+                run_at: {type: string, description: "ISO time within 90 days; omit for now"}
+                recurrence: {type: string, enum: [none, daily, weekdays, weekly]}
+                deliverable: {type: string}
+      responses:
+        "201": {description: queued}
+        "409": {description: duplicate}
+        "429": {description: too many open requests}
+    get:
+      operationId: listMyScheduleRequests
+      summary: Your schedule requests and status
+      responses:
+        "200": {description: ok}
   /me:
     get:
       operationId: getMe

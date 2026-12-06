@@ -183,9 +183,9 @@ export async function tickGrokBotWebhook(env,opt={}){
   if(!hook||!key)return{skipped:true,reason:"GROK_BOT_WEBHOOK_URL/KEY not set"};
   const body=JSON.stringify({
     source:"kinexis-ops",
-    event:"ops.tick",
+    event:opt.event||"ops.tick",
     additional_monthly_cost_usd:0,
-    instruction:"Run the Kinexis Ops sync skill now. Call ops_sync with {}. Follow do_next top to bottom. Update assigned tasks with proof_label UNVERIFIED unless you have FACT proof. Never DM, deploy, spend, or approve. If blocked, report need clearly."
+    instruction:opt.instruction||"Run the Kinexis Ops sync skill now. Call ops_sync with {}. Follow do_next top to bottom. Update assigned tasks with proof_label UNVERIFIED unless you have FACT proof. Never DM, deploy, spend, or approve. If blocked, report need clearly."
   });
   const r=await (opt.fetch||fetch)(hook,{
     method:"POST",
