@@ -131,3 +131,20 @@ CREATE TRIGGER IF NOT EXISTS decision_events_no_update BEFORE UPDATE ON decision
 CREATE TRIGGER IF NOT EXISTS decision_events_no_delete BEFORE DELETE ON decision_events BEGIN SELECT RAISE(ABORT,'decision_events is append-only'); END;
 CREATE INDEX IF NOT EXISTS ix_dec_status ON decisions(status, updated_at);
 CREATE INDEX IF NOT EXISTS ix_da_dec ON decision_assessments(decision_id, decision_version);
+
+-- Content calendar (drafts / reels with owner approval status)
+CREATE TABLE IF NOT EXISTS content_slots(
+  id TEXT PRIMARY KEY,
+  platform TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'post',
+  title TEXT NOT NULL,
+  body TEXT,
+  media_url TEXT,
+  scheduled_for TEXT,
+  status TEXT NOT NULL DEFAULT 'draft',
+  approval_id TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_content_status ON content_slots(status, updated_at);

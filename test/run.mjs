@@ -337,10 +337,10 @@ await t("Search Console sync signs a Google token, stores finalized snapshots on
  const pem="-----BEGIN PRIVATE KEY-----\n"+Buffer.from(await crypto.subtle.exportKey("pkcs8",kp.privateKey)).toString("base64").match(/.{1,64}/g).join("\n")+"\n-----END PRIVATE KEY-----\n";
  const f=async(u,o)=>{if(u.includes("oauth2.googleapis.com")){eq(o.body.includes("jwt-bearer"),true);return{ok:true,json:async()=>({access_token:"tok"})}}
   const b=JSON.parse(o.body);eq(b.dataState,"final");eq(b.type,"web");eq(o.headers.authorization,"Bearer tok");eq(u.includes("sc-domain%3Akinexisdigital.com"),true);
-  const d=(Date.parse(b.endDate)-Date.parse(b.startDate))/864e5;return{ok:true,json:async()=>({rows:[d>10?{clicks:1,impressions:622,position:42.14}:{clicks:0,impressions:307,position:40}]})}};
+  const d=(Date.parse(b.endDate)-Date.parse(b.startDate))/864e5;return{ok:true,json:async()=>({rows:[d===0?{clicks:1,impressions:44,position:38}:{clicks:d>10?1:0,impressions:d>10?622:307,position:d>10?42.14:40}]})}};
  const env3={DB,GSC_SA_EMAIL:"sa@x.iam.gserviceaccount.com",GSC_SA_KEY:pem.replace(/\n/g,"\\n"),GSC_SITE:"sc-domain:kinexisdigital.com"};
- eq((await syncGsc(env3,T,f)).added,4);eq((await syncGsc(env3,T,f)).added,0,"idempotent");
- const m=(await call(OWNER,"GET","/metrics")).b,g=n=>m.find(x=>x.name===n);eq(g("gsc_impressions_7d").value,307);eq(g("gsc_clicks_28d").value,1);eq(g("gsc_position_28d").value,42.1);
+ eq((await syncGsc(env3,T,f)).added,5);eq((await syncGsc(env3,T,f)).added,0,"idempotent");
+ const m=(await call(OWNER,"GET","/metrics")).b,g=n=>m.find(x=>x.name===n);eq(g("gsc_impressions_7d").value,307);eq(g("gsc_clicks_28d").value,1);eq(g("gsc_position_28d").value,42.1);eq(g("gsc_clicks").value,1);
  eq(g("gsc_clicks_28d").period_end<=new Date(T-2*864e5).toISOString().slice(0,10),true,"finalized days only");eq(g("gsc_clicks_28d").by,"system");
  eq(typeof (await syncGsc({DB},T,f)).skipped,"string")});
 await t("credentials pasted into messages, notes or tasks are refused",async()=>{

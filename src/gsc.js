@@ -16,8 +16,9 @@ async function query(env,tok,start,end,f){
 export async function syncGsc(env,nowMs=Date.now(),f=fetch){
  if(!env.GSC_SA_EMAIL||!env.GSC_SA_KEY||!env.GSC_SITE)return{skipped:"Search Console secrets are not set"};
  const end=day(nowMs-3*DAY),s28=day(nowMs-30*DAY),s7=day(nowMs-9*DAY),tok=await accessToken(env,nowMs,f);
- const [a,b]=[await query(env,tok,s28,end,f),await query(env,tok,s7,end,f)],rows=[["gsc_clicks_28d",a.clicks,"clicks",s28],["gsc_impressions_28d",a.impressions,"impressions",s28],["gsc_position_28d",Math.round(a.position*10)/10,"avg position",s28],["gsc_impressions_7d",b.impressions,"impressions",s7]];
+ const [a,b,daily]=[await query(env,tok,s28,end,f),await query(env,tok,s7,end,f),await query(env,tok,end,end,f)];
+ const rows=[["gsc_clicks_28d",a.clicks,"clicks",s28],["gsc_impressions_28d",a.impressions,"impressions",s28],["gsc_position_28d",Math.round(a.position*10)/10,"avg position",s28],["gsc_impressions_7d",b.impressions,"impressions",s7],["gsc_clicks",daily.clicks,"clicks",end]];
  let added=0;for(const[name,value,unit,start]of rows){
-  if(await env.DB.prepare("SELECT 1 x FROM metrics WHERE name=? AND period_end=?").bind(name,end).first())continue;
+  if(await env.DB.prepare("SELECT 1 x FROM metrics WHERE name=? AND period_end=? AND period_start=?").bind(name,end,start).first())continue;
   await env.DB.prepare("INSERT INTO metrics(name,value,unit,period_start,period_end,source,proof,by,ts) VALUES(?,?,?,?,?,?,?,?,?)").bind(name,value,unit,start,end,"Search Console API","Search Console API, dataState final, type web","system",nowMs).run();added++}
- return{added,period_end:end}}
+ return{added,period_end:end,daily_clicks:daily.clicks}}

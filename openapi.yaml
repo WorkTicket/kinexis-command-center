@@ -24,7 +24,10 @@ paths:
   /guide:
     get: {operationId: getGuide, summary: The agent manual. Send your token to get a version written for you., security: [], responses: {"200": {description: markdown}}}
   /queue: {get: {operationId: getMyQueue, summary: "Your open tasks, handoffs, approvals and new messages. Pass since=<rev from your last call>; if nothing changed you get a tiny {changed:false}.", parameters: [{name: since, in: query, schema: {type: integer}}], responses: {"200": {description: ok}}}}
-  /scorecard: {get: {operationId: getScorecard, summary: Funnel, tasks, approvals and routine health, responses: {"200": {description: ok}}}}
+  /scorecard: {get: {operationId: getScorecard, summary: "Outreach funnel, sales funnel, daily scorecard rows (America/Bogota), tasks and approvals", parameters: [{name: days, in: query, schema: {type: integer, minimum: 7, maximum: 60}}], responses: {"200": {description: ok}}}}
+  /scorecard/friday: {get: {operationId: getFridayScorecard, summary: Owner-only Friday markdown scorecard export (blank = not measured), responses: {"200": {description: ok}}}}
+  /pipeline: {get: {operationId: getPipeline, summary: Sales funnel counts (NEW through LOST) plus leads by status and source, responses: {"200": {description: ok}}}}
+  /approvals/inbox: {get: {operationId: getApprovalInbox, summary: Pending approvals plus decisions needing owner, responses: {"200": {description: ok}}}}
   /tasks:
     post: {operationId: createTask, summary: Create a task. One owner per ID., requestBody: {content: {application/json: {schema: {type: object, required: [id], properties: {id: {type: string, example: KX-SEO-003}, title: {type: string}, owner: {type: string}, priority: {type: integer}}}}}}, responses: {"201": {description: created}, "409": {description: ID exists}}}
   /tasks/{id}:
@@ -41,8 +44,8 @@ paths:
   /board/line:
     post: {operationId: postBoardLine, summary: Post the one-line board format, requestBody: {content: {application/json: {schema: {type: object, required: [line], properties: {line: {type: string, example: "KX-SEO-001 | SEO | Working | Checked 37 URLs | FACT: gsc export | none | Hand to Copywriter"}}}}}}, responses: {"201": {description: recorded}}}
   /approvals:
-    post: {operationId: requestApproval, summary: Ask Colton for an exact approval, requestBody: {content: {application/json: {schema: {type: object, required: [type, target], properties: {type: {type: string, enum: [deploy, send, money, database, account, publish, other]}, target: {type: string, description: Exact message text, full 40-char SHA or amount}, command: {type: string, description: Deploys only. Must be npm run deploy:worker}}}}}}, responses: {"201": {description: pending}}}
-    get: {operationId: listApprovals, summary: List approvals, parameters: [{name: status, in: query, schema: {type: string}}], responses: {"200": {description: ok}}}
+    post: {operationId: requestApproval, summary: Ask Colton for an exact approval, requestBody: {content: {application/json: {schema: {type: object, required: [type, target], properties: {type: {type: string, enum: [deploy, send, money, database, account, publish, ad, outreach_draft, pricing, other]}, target: {type: string, description: Exact message text, full 40-char SHA, price, ad summary or draft}, command: {type: string, description: Deploys only. Must be npm run deploy:worker}}}}}}, responses: {"201": {description: pending}}}
+    get: {operationId: listApprovals, summary: List approvals, parameters: [{name: status, in: query, schema: {type: string}}, {name: type, in: query, schema: {type: string}}], responses: {"200": {description: ok}}}
   /approvals/{id}/use:
     post: {operationId: useApproval, summary: Consume an approved item for its exact target (single use), parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, required: [target], properties: {target: {type: string}}}}}}, responses: {"200": {description: ok}}}
   /routines/{id}/should-run:
@@ -50,16 +53,32 @@ paths:
   /routines/{id}/runs:
     post: {operationId: logRoutineRun, summary: Record a run. Three empty runs pause it., parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, required: [outcome], properties: {outcome: {type: string, enum: [ok, empty, error, platform_warning]}, result_count: {type: integer}, note: {type: string}}}}}}, responses: {"200": {description: ok}}}
   /leads:
-    post: {operationId: addLead, summary: Add a lead (checks do-not-contact, duplicates and 60-day Page activity), requestBody: {content: {application/json: {schema: {type: object, required: [name], properties: {id: {type: string}, name: {type: string}, city: {type: string}, state: {type: string}, page_url: {type: string}, last_post: {type: string, example: "2026-11-24"}, detail: {type: string}, source: {type: string}, flags: {type: object}}}}}}, responses: {"201": {description: created}, "409": {description: duplicate or do-not-contact}}}
-    get: {operationId: listLeads, summary: List leads, parameters: [{name: status, in: query, schema: {type: string}}], responses: {"200": {description: ok}}}
+    post: {operationId: addLead, summary: Add a lead (checks do-not-contact, duplicates and 60-day Page activity), requestBody: {content: {application/json: {schema: {type: object, required: [name], properties: {id: {type: string}, name: {type: string}, city: {type: string}, state: {type: string}, page_url: {type: string}, last_post: {type: string, example: "2026-11-24"}, detail: {type: string}, source: {type: string}, status: {type: string, enum: [NEW, NEEDS_REVIEW, QUALIFIED, DM_ELIGIBLE, CONTACTED, REPLIED, INTERESTED, CALL_BOOKED, WON, LOST, DO_NOT_CONTACT]}, flags: {type: object}}}}}}, responses: {"201": {description: created}, "409": {description: duplicate or do-not-contact}}}
+    get: {operationId: listLeads, summary: List leads, parameters: [{name: status, in: query, schema: {type: string}}, {name: source, in: query, schema: {type: string}}, {name: q, in: query, schema: {type: string}}, {name: limit, in: query, schema: {type: integer}}], responses: {"200": {description: ok}}}
+  /leads/ingest:
+    post: {operationId: ingestLead, summary: "Staging stub for form→CRM wiring. Idempotent on dedupe_key or email+Bogota day. Does not change the public website.", requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, email: {type: string}, phone: {type: string}, source: {type: string}, inquiry_type: {type: string}, dedupe_key: {type: string}, flags: {type: object}}}}}}, responses: {"201": {description: created}, "200": {description: deduped}}}
+  /leads/{id}:
+    get: {operationId: getLead, summary: Lead detail with recent events, parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: ok}}}
+    patch: {operationId: patchLead, summary: Update lead status and/or source; appends an event note, parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, properties: {status: {type: string}, source: {type: string}, note: {type: string}}}}}}, responses: {"200": {description: ok}}}
   /leads/{id}/draft:
     put: {operationId: saveDraft, summary: Save a DM draft and get the copy-check result, parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string}}}}}}, responses: {"200": {description: ok}}}
   /dm/today:
     get: {operationId: getDmToday, summary: Ready drafts, leads needing drafts, follow-ups due, caps and halt state, responses: {"200": {description: ok}}}
+  /dm/queue:
+    get: {operationId: getDmQueue, summary: One-at-a-time DM queue with caps and next_eligible_at for the 40-minute gap, responses: {"200": {description: ok}}}
+  /content:
+    get: {operationId: listContent, summary: Content calendar slots, parameters: [{name: status, in: query, schema: {type: string}}], responses: {"200": {description: ok}}}
+    post: {operationId: createContent, summary: Create a draft post/reel slot, requestBody: {content: {application/json: {schema: {type: object, required: [title], properties: {title: {type: string}, platform: {type: string}, kind: {type: string}, body: {type: string}, media_url: {type: string}, scheduled_for: {type: string}, status: {type: string}}}}}}, responses: {"201": {description: created}}}
+  /content/{id}:
+    patch: {operationId: patchContent, summary: Update content slot or approve/decline via decision, parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, properties: {status: {type: string}, decision: {type: string, enum: [approved, denied]}, title: {type: string}, body: {type: string}}}}}}, responses: {"200": {description: ok}}}
+  /connectors:
+    get: {operationId: connectorsStatus, summary: Which scorecard connectors are configured (booleans only), responses: {"200": {description: ok}}}
+  /connectors/sync:
+    post: {operationId: connectorsSync, summary: Owner-only sync for GSC (and Stripe MRR when secret set), responses: {"200": {description: ok}}}
   /leads/{id}/dm/sent:
     post: {operationId: logDmSent, summary: Log a DM that COLTON sent. Enforces caps, spacing, copy check and do-not-contact., parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, properties: {text: {type: string}}}}}}, responses: {"200": {description: logged}, "429": {description: cap or spacing}, "423": {description: halted}}}
   /leads/{id}/outcome:
-    post: {operationId: logOutcome, summary: Log a reply or result Colton reports, parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, required: [outcome], properties: {outcome: {type: string, enum: [replied, interested, not_interested, no_reply, preview_sent, won, lost]}, note: {type: string}}}}}}, responses: {"200": {description: ok}}}
+    post: {operationId: logOutcome, summary: Log a reply or result Colton reports, parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, required: [outcome], properties: {outcome: {type: string, enum: [replied, interested, not_interested, no_reply, preview_sent, call_booked, won, lost]}, note: {type: string}}}}}}, responses: {"200": {description: ok}}}
   /leads/{id}/followup:
     post: {operationId: logFollowup, summary: Log the one allowed follow-up (day 4 or later, no reply), parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: {content: {application/json: {schema: {type: object, properties: {text: {type: string}}}}}}, responses: {"200": {description: ok}}}
   /halt:
